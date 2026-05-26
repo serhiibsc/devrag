@@ -1,0 +1,3 @@
+# Activates ChunkConsumer (KafkaListener that drains quarkus.docs.chunks).
+# Compose with an environment profile: --spring.profiles.active=local,consume
+# or use the 'ingest' group profile which activates both produce and consume.

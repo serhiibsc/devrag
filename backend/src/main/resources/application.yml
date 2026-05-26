@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: devrag
+  threads:
+    virtual:
+      enabled: true
+  profiles:
+    group:
+      ingest: "produce,consume"
+  ai:
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY:placeholder}
+    openai:
+      api-key: ${OPENAI_API_KEY:placeholder}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        enable.idempotence: "true"
+    consumer:
+      group-id: devrag-ingest
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "com.devrag.ingestion.kafka"
+        spring.json.value.default.type: "com.devrag.ingestion.kafka.ChunkMessage"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: DevRAG
+    description: RAG service over Quarkus documentation with MCP server interface
+
+quarkus:
+  docs:
+    ref: 3.36.0
+    exclude-prefixes:
+      - "_"
+
+ingest:
+  async: false

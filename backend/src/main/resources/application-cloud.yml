@@ -1,0 +1,36 @@
+spring:
+  kafka:
+    bootstrap-servers: ${REDPANDA_BROKERS}
+    security:
+      protocol: SASL_SSL
+    properties:
+      "[sasl.mechanism]": SCRAM-SHA-256
+      "[sasl.jaas.config]": >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required
+        username="${REDPANDA_USERNAME}"
+        password="${REDPANDA_PASSWORD}";
+  ai:
+    model:
+      embedding: openai
+    openai:
+      embedding:
+        model: text-embedding-3-small
+    vectorstore:
+      qdrant:
+        host: ${QDRANT_HOST}
+        port: 6334
+        api-key: ${QDRANT_API_KEY}
+        collection-name: devrag_oai_1536
+        use-tls: true
+        initialize-schema: true
+    mcp:
+      server:
+        protocol: STREAMABLE
+
+server:
+  port: 8080
+
+logging:
+  level:
+    root: INFO
+    "[com.devrag]": INFO

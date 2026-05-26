@@ -1,0 +1,22 @@
+# Local infrastructure (localhost Qdrant + Redpanda) + OpenAI embeddings (1536d).
+# Use when Ollama is unavailable but local Docker stack is running.
+# Start with: --spring.profiles.active=localai,ingest
+spring:
+  ai:
+    model:
+      embedding: openai
+    openai:
+      embedding:
+        model: text-embedding-3-small
+    vectorstore:
+      qdrant:
+        host: localhost
+        port: 6334
+        collection-name: devrag_oai_1536
+        use-tls: false
+        initialize-schema: true
+
+logging:
+  level:
+    "[com.devrag]": DEBUG
+    asciidoctor: ERROR

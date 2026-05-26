@@ -1,0 +1,3 @@
+# Activates IngestRunner (ApplicationRunner that drives the ingestion pipeline).
+# Compose with an environment profile: --spring.profiles.active=local,produce
+# or use the 'ingest' group profile which activates both produce and consume.
