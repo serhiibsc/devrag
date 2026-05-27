@@ -6,10 +6,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+@Profile({"produce", "consume"})
 public class QuarkusDocsCloner {
 
     private static final String REPO_URL = "https://github.com/quarkusio/quarkus.git";

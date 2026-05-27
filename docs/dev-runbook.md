@@ -206,3 +206,76 @@ Answer these in your own words before declaring Day 3 done:
 2. Trace the path of a single chunk from its .adoc file (Day 2) to JSON response (Day 3). How many serialization boundaries does it cross?
 3. Why does `agent` own the `DocumentRetriever` adapter and not `retrieval`?
 4. The RAG advisor is attached to ChatClient as a default advisor. What's the request flow when an advisor is present vs absent? Read one Spring AI advisor source file.
+
+## Day 4 — manual verification
+
+### 1. Preconditions
+- `docker compose up -d qdrant`; corpus present in the collection matching the profile
+  (`devrag_oai_1536` for `localai`, `devrag_bge_384` for `local`).
+- Embedding backend: `localai` → `OPENAI_API_KEY`; `local` → Ollama (`ollama serve` +
+  `ollama pull bge-small-en-v1.5`).
+- `ANTHROPIC_API_KEY` exported (`set -a; source .env; set +a`). JDK 25 on PATH (jar/Claude Desktop).
+- HTTP: `./gradlew :backend:bootRun --args='--spring.profiles.active=localai,mcp-http'`
+- stdio: `./gradlew :backend:bootJar` → `backend/build/libs/backend.jar` wired into Claude Desktop.
+
+### 2. Smoke test
+HTTP — `initialize` handshake (captures the session id), then `tools/list`:
+```bash
+SID=$(curl -s -D - -o /dev/null -X POST localhost:8080/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
+curl -s -X POST localhost:8080/mcp -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+Expect both `answer_question` and `search_docs`. (Or MCP Inspector:
+`npx @modelcontextprotocol/inspector` → `http://localhost:8080/mcp`, **Tools** tab.)
+
+### 3. Inspect the data
+- `answer_question` (`tools/call`) → Markdown: body with inline `[1] [2]` markers + a
+  `**Sources:**` footer; the inline numbers match the footer numbers (1-based, ADR-009 D9.3).
+- `search_docs` → JSON array `[{title, snippet, url, score, chunk_id}]`.
+- Logs: each call carries a `correlationId`. For `answer_question` the **same** id appears on
+  the `ai-advisor-N` retrieval thread *and* the `tomcat-handler` tool thread — cross-thread MDC
+  propagation (Day-3 `Hooks.enableAutomaticContextPropagation()` machinery) through the MCP path.
+
+### 4. Debug trail (IDE breakpoints)
+`./gradlew :backend:bootRun --args='--spring.profiles.active=localai,mcp-http' --debug-jvm` (5005), attach IntelliJ.
+
+Bp 1: `AnswerQuestionMcpTool.answer(...)` — inspect injected `McpMeta`, `query`, `topK`.
+Bp 2: `BareMcpToolRegistrar.handle(...)` — inspect `CallToolRequest.arguments()` / `.meta()`.
+Bp 3: `McpCorrelation.withCorrelationId(...)` — confirm `_meta` read vs UUID fallback.
+Bp 4: `QdrantRetrievalService.retrieve(...)` — confirm `correlationId` present on the advisor thread.
+Bp 5: `CitationHydrator.hydrate(...)` — confirm 1-based `idx → documents.get(idx - 1)` mapping.
+
+### 5. Edge cases
+a) Client omits `_meta.correlationId` → generated UUID in logs. Send `tools/call` with
+   `"_meta":{"correlationId":"manual-123"}` → that id appears instead (native `_meta`, no asymmetry).
+b) Missing embedding backend at startup → `vectorStore` bean fails (`/api/embed` or Qdrant refused).
+c) Fat jar under a serving profile: previously crashed on `AsciiDocLoader` JRuby init; fixed by
+   `@Profile({"produce","consume"})` gating. Confirm
+   `java -jar backend/build/libs/backend.jar --spring.profiles.active=localai,mcp-stdio` starts clean.
+d) `citedSourceIndex` out of `[1, size]` → dropped with a WARN, no footer entry.
+e) stdio stdout discipline: every stdout line is JSON-RPC; logs go to stderr. A single non-JSON line
+   breaks the client parser (invariant #17).
+
+### 6. Comprehension prompts
+Answer in your own words before declaring Day 4 done:
+1. Why are MCP tools stateless while REST keeps memory? (ADR-004, invariant #1)
+2. What does the bare-SDK `search_docs` registration demonstrate that `@McpTool` discovery hides?
+   (ADR-012 D12.3; DESIGN.md §4 "what the starter abstracts" table)
+3. How does the `correlationId` reach the `ai-advisor-N` thread from an MCP tool call?
+4. Why did the fat jar crash on `AsciiDocLoader` when `bootRun` didn't? (JRuby gem resolution in the
+   nested boot-jar layout — Issue B.)
+5. Why must the inline `[n]` markers and `citedSourceIndices` share one numbering base? (ADR-009 D9.3)
+
+### Notes / follow-ups
+- `_meta` verified native in Spring AI M7 (`AbstractMcpToolMethodCallback` → `McpMeta`).
+- `topK` deferred to Day 5 (PLAN.md Day 5 DoD): accepted by `answer_question`, not yet honored by
+  retrieval; absent from `search_docs`.
+- Inline `[n]` markers + 1-based alignment: `prompts/rag-system.md` (instructions 4–8),
+  `RagConfiguration`, `CitationHydrator` (ADR-009 D9.3).
+- **Open — Issue B:** `asciidoctorj`/JRuby fails inside the Boot fat jar
+  (`LoadError: no such file to load -- asciidoctor`); affects the ingestion *job*
+  (`produce`/`consume` via `java -jar`), not MCP/REST serving. → Day-9 deploy.

@@ -5,6 +5,7 @@ import com.devrag.ingestion.write.VectorStoreWriter;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@Profile({"produce", "consume"})
 public class ChunkProcessor {
 
     private final EmbeddingService embeddingService;

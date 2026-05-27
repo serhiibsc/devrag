@@ -13,9 +13,6 @@ spring:
         collection-name: devrag_bge_384
         use-tls: false
         initialize-schema: true
-    mcp:
-      server:
-        stdio: true
   kafka:
     bootstrap-servers: localhost:19092
 

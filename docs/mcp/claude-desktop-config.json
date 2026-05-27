@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "devrag": {
+      "command": "java",
+      "args": [
+        "-jar",
+        "/absolute/path/to/devrag/backend/build/libs/backend.jar",
+        "--spring.profiles.active=local,mcp-stdio"
+      ],
+      "env": {
+        "ANTHROPIC_API_KEY": "sk-ant-...",
+        "OPENAI_API_KEY": "sk-...",
+        "QDRANT_URL": "http://localhost:6333"
+      }
+    }
+  }
+}

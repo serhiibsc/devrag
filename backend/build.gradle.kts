@@ -39,6 +39,7 @@ dependencies {
     implementation(libs.mcp.sdk)
 
     implementation(libs.commons.lang3)
+    implementation(libs.commons.collections4)
 
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation(libs.resilience4j.retry)

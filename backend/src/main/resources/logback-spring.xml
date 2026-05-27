@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
 
-    <springProfile name="cloud">
+    <!-- Cloud (HTTP) deployment: structured JSON on stdout. Guarded against mcp-stdio
+         so a cloud+stdio combo never writes to stdout (invariant #17). -->
+    <springProfile name="cloud &amp; !mcp-stdio">
         <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
             <!-- correlationId is a Logstash MDC field; LogstashEncoder includes all MDC automatically -->
             <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
@@ -11,7 +13,8 @@
         </root>
     </springProfile>
 
-    <springProfile name="!cloud">
+    <!-- Local/dev non-stdio (e.g. local, local+mcp-http): human-readable console on stdout. -->
+    <springProfile name="!cloud &amp; !mcp-stdio">
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
                 <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [%X{correlationId:-}] - %msg%n</pattern>
@@ -19,6 +22,20 @@
         </appender>
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <!-- MCP stdio transport: stdout is reserved for JSON-RPC framing (invariant #17).
+         Every log line must go to stderr; Claude Desktop captures stderr to its log dir. -->
+    <springProfile name="mcp-stdio">
+        <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+            <target>System.err</target>
+            <encoder>
+                <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [%X{correlationId:-}] - %msg%n</pattern>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="STDERR"/>
         </root>
     </springProfile>
 

@@ -11,10 +11,12 @@ import org.asciidoctor.Attributes;
 import org.asciidoctor.Options;
 import org.asciidoctor.SafeMode;
 import org.jsoup.Jsoup;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+@Profile({"produce", "consume"})
 public class AsciiDocLoader {
 
     private static final String GITHUB_BASE =

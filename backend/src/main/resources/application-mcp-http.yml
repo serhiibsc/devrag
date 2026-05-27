@@ -1,0 +1,15 @@
+# MCP Streamable HTTP transport profile (runs alongside REST on the servlet stack).
+# Compose with an environment profile, e.g. --spring.profiles.active=local,mcp-http
+spring:
+  ai:
+    mcp:
+      server:
+        name: devrag-mcp
+        # stdio off so the HTTP transport autoconfig is not vetoed.
+        stdio: false
+        # Must be set explicitly: EnabledStreamableServerCondition uses
+        # @ConditionalOnProperty(protocol=STREAMABLE, matchIfMissing=false),
+        # so an absent value would NOT activate the streamable transport.
+        protocol: STREAMABLE
+        # Endpoint default is /mcp (McpServerStreamableHttpProperties) — no clash
+        # with REST (/api/*) or actuator (/actuator/*), so left at the default.

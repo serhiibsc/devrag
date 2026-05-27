@@ -23,9 +23,6 @@ spring:
         collection-name: devrag_oai_1536
         use-tls: true
         initialize-schema: true
-    mcp:
-      server:
-        protocol: STREAMABLE
 
 server:
   port: 8080

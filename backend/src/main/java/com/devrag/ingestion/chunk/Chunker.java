@@ -11,10 +11,12 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+@Profile({"produce", "consume"})
 public class Chunker {
 
     // 800 tokens per chunk, 100-char minimum, skip < 5 chars, unbounded count, keep separators

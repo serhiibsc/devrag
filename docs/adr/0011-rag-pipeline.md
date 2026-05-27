@@ -23,7 +23,7 @@ RAG is wired via `RetrievalAugmentationAdvisor` applied as `.advisors(ragAdvisor
 
 The advisor uses `ContextualQueryAugmenter` with two customizations:
 - `allowEmptyContext(true)` — when retrieval returns zero chunks, RAA forwards the empty result to the LLM rather than short-circuiting. The system prompt instructs the LLM to respond with the canonical "The provided Quarkus documentation does not cover this topic.", giving callers a deterministic out-of-scope answer instead of an exception.
-- Custom `documentFormatter` that prefixes each doc with `[0]`, `[1]`, ... — without these indices the LLM cannot reliably populate `citedSourceIndices`. The default formatter concatenates docs without index markers.
+- Custom `documentFormatter` that prefixes each doc with its 1-based index `[1]`, `[2]`, ... — without these indices the LLM cannot reliably populate `citedSourceIndices` or place inline `[n]` markers in the answer body (see ADR-009 D9.3). The default formatter concatenates docs without index markers.
 
 ### d) System prompt via String.replace, not PromptTemplate
 

@@ -1,5 +1,6 @@
 package com.devrag.ingestion.kafka;
 
+import com.devrag.ingestion.internal.MdcConsumerRecordInterceptor;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.context.annotation.Bean;
@@ -40,14 +41,21 @@ class KafkaConfig {
     }
 
     @Bean
+    MdcConsumerRecordInterceptor<String, ChunkMessage> mdcConsumerRecordInterceptor() {
+        return new MdcConsumerRecordInterceptor<>();
+    }
+
+    @Bean
     ConcurrentKafkaListenerContainerFactory<String, ChunkMessage> chunkListenerContainerFactory(
             ConsumerFactory<String, ChunkMessage> consumerFactory,
-            DefaultErrorHandler chunkErrorHandler) {
+            DefaultErrorHandler chunkErrorHandler,
+            MdcConsumerRecordInterceptor<String, ChunkMessage> mdcConsumerRecordInterceptor) {
 
         var factory = new ConcurrentKafkaListenerContainerFactory<String, ChunkMessage>();
         factory.setConsumerFactory(consumerFactory);
         factory.getContainerProperties().setAckMode(AckMode.MANUAL_IMMEDIATE);
         factory.setCommonErrorHandler(chunkErrorHandler);
+        factory.setRecordInterceptor(mdcConsumerRecordInterceptor);
         return factory;
     }
 }

@@ -8,8 +8,14 @@ spring:
     group:
       ingest: "produce,consume"
   ai:
+    model:
+      chat: anthropic
     anthropic:
       api-key: ${ANTHROPIC_API_KEY:placeholder}
+      chat:
+        model: claude-sonnet-4-6
+        max-tokens: 4096
+        temperature: 0.3
     openai:
       api-key: ${OPENAI_API_KEY:placeholder}
   kafka:
@@ -19,15 +25,16 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
       properties:
-        enable.idempotence: "true"
+        "[enable.idempotence]": "true"
+        "[interceptor.classes]": com.devrag.ingestion.internal.MdcProducerInterceptor
     consumer:
       group-id: devrag-ingest
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
       properties:
-        spring.json.trusted.packages: "com.devrag.ingestion.kafka"
-        spring.json.value.default.type: "com.devrag.ingestion.kafka.ChunkMessage"
+        "[spring.json.trusted.packages]": "com.devrag.ingestion.kafka"
+        "[spring.json.value.default.type]": "com.devrag.ingestion.kafka.ChunkMessage"
 
 management:
   endpoints:
@@ -54,3 +61,8 @@ quarkus:
 
 ingest:
   async: false
+
+app:
+  rag:
+    top-k: 5
+    similarity-threshold: 0.5
