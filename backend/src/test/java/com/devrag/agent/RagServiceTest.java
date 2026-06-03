@@ -6,9 +6,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import com.devrag.agent.internal.CitationHydrator;
+import com.devrag.agent.internal.PreRetrievalClassificationAdvisor;
 import com.devrag.common.QueryRequest;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.api.Advisor;
+import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -33,6 +36,7 @@ class RagServiceTest {
     @Mock ChatClient.ChatClientRequestSpec chatClientRequestSpec;
     @Mock ChatClient.CallResponseSpec callResponseSpec;
     @Mock RetrievalAugmentationAdvisor ragAdvisor;
+    @Mock PreRetrievalClassificationAdvisor classificationAdvisor;
 
     CitationHydrator citationHydrator = new CitationHydrator();
     RagService ragService;
@@ -44,6 +48,7 @@ class RagServiceTest {
                 new RagService(
                         chatClientBuilder,
                         ragAdvisor,
+                        classificationAdvisor,
                         citationHydrator,
                         new ClassPathResource("prompts/rag-system.md"),
                         "claude-sonnet-4-6",
@@ -101,6 +106,41 @@ class RagServiceTest {
     }
 
     @Test
+    void multihopMetadata_presentWhenEnabled() {
+        Map<String, Object> ctx =
+                Map.of(
+                        com.devrag.agent.MultihopKeys.CTX_ENABLED,
+                        true,
+                        com.devrag.agent.MultihopKeys.CTX_SUB_QUERIES,
+                        List.of("s1", "s2"),
+                        com.devrag.agent.MultihopKeys.CTX_PRE_FUSION_COUNT,
+                        8,
+                        com.devrag.agent.MultihopKeys.CTX_POST_FUSION_COUNT,
+                        5);
+        stubChatClientChain("{\"answer\":\"ok\",\"citedSourceIndices\":[]}", List.of(), ctx);
+
+        var response = ragService.answer(new QueryRequest("compositional", null));
+
+        var multihop = response.metadata().multihop();
+        assertThat(multihop).isNotNull();
+        assertThat(multihop.subQueries()).containsExactly("s1", "s2");
+        assertThat(multihop.preFusionCount()).isEqualTo(8);
+        assertThat(multihop.postFusionCount()).isEqualTo(5);
+    }
+
+    @Test
+    void multihopMetadata_absentWhenDisabled() {
+        stubChatClientChain(
+                "{\"answer\":\"ok\",\"citedSourceIndices\":[]}",
+                List.of(),
+                Map.of(com.devrag.agent.MultihopKeys.CTX_ENABLED, false));
+
+        var response = ragService.answer(new QueryRequest("atomic", null));
+
+        assertThat(response.metadata().multihop()).isNull();
+    }
+
+    @Test
     void noChunks_returnsEmptyCitations() {
         stubChatClientChain("{\"answer\":\"Not covered.\",\"citedSourceIndices\":[]}", List.of());
 
@@ -111,16 +151,33 @@ class RagServiceTest {
     }
 
     private void stubChatClientChain(String content, List<Document> documents) {
+        stubChatClientChain(content, documents, Map.of());
+    }
+
+    private void stubChatClientChain(
+            String content, List<Document> documents, Map<String, Object> context) {
         var chatResponse =
                 ChatResponse.builder()
                         .generations(List.of(new Generation(new AssistantMessage(content))))
                         .metadata(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT, documents)
                         .build();
+        // RagService now reads the post-chain advisor context off ChatClientResponse (for the
+        // multi-hop block), so the stub returns a ChatClientResponse carrying that context.
+        var clientResponse = ChatClientResponse.builder().chatResponse(chatResponse).build();
+        var withContext =
+                context.isEmpty()
+                        ? clientResponse
+                        : clientResponse.mutate().context(new HashMap<>(context)).build();
         when(chatClient.prompt()).thenReturn(chatClientRequestSpec);
-        when(chatClientRequestSpec.advisors(any(Advisor.class))).thenReturn(chatClientRequestSpec);
+        // RagService now calls .advisors(Consumer<AdvisorSpec>); the consumer body is exercised in
+        // production, but for unit tests we just need a stub that returns the same spec.
+        @SuppressWarnings("unchecked")
+        Class<Consumer<ChatClient.AdvisorSpec>> consumerClass =
+                (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
+        when(chatClientRequestSpec.advisors(any(consumerClass))).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.system(anyString())).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.user(anyString())).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.call()).thenReturn(callResponseSpec);
-        when(callResponseSpec.chatResponse()).thenReturn(chatResponse);
+        when(callResponseSpec.chatClientResponse()).thenReturn(withContext);
     }
 }

@@ -1,46 +1,57 @@
 package com.devrag.agent.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.BeanFactoryAnnotationUtils;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 /**
- * Verifies the MCP-tool wiring contract: the {@code @Qualifier("mcpStateless")} ChatClient bean is
- * present and resolves by qualifier, alongside the auto-configured {@link ChatClient.Builder} used
- * by the REST path. Uses {@link ApplicationContextRunner} with a mocked builder so no LLM, Qdrant,
- * or embedding backend is required.
+ * Verifies the agent-module ChatClient wiring contract: both qualified beans (
+ * {@code @Qualifier("mcpStateless")} for MCP tools, {@code @Qualifier("classifier")} for the Day-5
+ * router) resolve by qualifier alongside the auto-configured {@link ChatClient.Builder} used by the
+ * REST path. Uses {@link ApplicationContextRunner} with a mocked builder so no LLM, Qdrant, or
+ * embedding backend is required.
  */
 class ChatClientConfigurationTest {
 
     @Test
-    void mcpStatelessBean_andDefaultBuilder_bothResolve() {
-        ChatClient statelessClient = mock(ChatClient.class);
+    void mcpStatelessBean_classifierBean_andDefaultBuilder_allResolve() {
+        ChatClient client = mock(ChatClient.class);
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
-        when(builder.build()).thenReturn(statelessClient);
+        // Both beans terminate in .build(); the classifier path also goes through
+        // .defaultOptions(...) — stub the fluent return so the chain holds.
+        when(builder.defaultOptions(any(ChatOptions.Builder.class))).thenReturn(builder);
+        when(builder.build()).thenReturn(client);
 
         new ApplicationContextRunner()
-                // Stand in for Spring AI's auto-configured ChatClient.Builder (the REST path).
                 .withBean(ChatClient.Builder.class, () -> builder)
                 .withUserConfiguration(ChatClientConfiguration.class)
                 .run(
                         context -> {
                             assertThat(context).hasNotFailed();
-
-                            // Default builder bean exists (the REST path still uses it).
                             assertThat(context).hasSingleBean(ChatClient.Builder.class);
 
-                            // The mcpStateless ChatClient resolves specifically by its qualifier.
-                            ChatClient resolved =
-                                    BeanFactoryAnnotationUtils.qualifiedBeanOfType(
-                                            context.getBeanFactory(),
-                                            ChatClient.class,
-                                            "mcpStateless");
-                            assertThat(resolved).isSameAs(statelessClient);
+                            // mcpStateless resolves by qualifier (invariant #16 contract).
+                            assertThat(
+                                            BeanFactoryAnnotationUtils.qualifiedBeanOfType(
+                                                    context.getBeanFactory(),
+                                                    ChatClient.class,
+                                                    "mcpStateless"))
+                                    .isSameAs(client);
+
+                            // classifier resolves by qualifier (Day-5 router).
+                            assertThat(
+                                            BeanFactoryAnnotationUtils.qualifiedBeanOfType(
+                                                    context.getBeanFactory(),
+                                                    ChatClient.class,
+                                                    "classifier"))
+                                    .isSameAs(client);
                         });
     }
 }

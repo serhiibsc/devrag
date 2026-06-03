@@ -5,7 +5,10 @@ spring:
     ollama:
       base-url: http://localhost:11434
       embedding:
-        model: bge-small-en-v1.5
+        # all-minilm (sentence-transformers/all-MiniLM-L6-v2, 384d) is officially in Ollama's
+        # library; the previous `bge-small-en-v1.5` is HF-only and hangs `ollama pull`.
+        # Same dim, so the existing `devrag_bge_384` collection still works.
+        model: all-minilm
     vectorstore:
       qdrant:
         host: localhost

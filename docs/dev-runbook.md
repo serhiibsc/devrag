@@ -213,7 +213,7 @@ Answer these in your own words before declaring Day 3 done:
 - `docker compose up -d qdrant`; corpus present in the collection matching the profile
   (`devrag_oai_1536` for `localai`, `devrag_bge_384` for `local`).
 - Embedding backend: `localai` → `OPENAI_API_KEY`; `local` → Ollama (`ollama serve` +
-  `ollama pull bge-small-en-v1.5`).
+  `ollama pull all-minilm`).
 - `ANTHROPIC_API_KEY` exported (`set -a; source .env; set +a`). JDK 25 on PATH (jar/Claude Desktop).
 - HTTP: `./gradlew :backend:bootRun --args='--spring.profiles.active=localai,mcp-http'`
 - stdio: `./gradlew :backend:bootJar` → `backend/build/libs/backend.jar` wired into Claude Desktop.
@@ -279,3 +279,281 @@ Answer in your own words before declaring Day 4 done:
 - **Open — Issue B:** `asciidoctorj`/JRuby fails inside the Boot fat jar
   (`LoadError: no such file to load -- asciidoctor`); affects the ingestion *job*
   (`produce`/`consume` via `java -jar`), not MCP/REST serving. → Day-9 deploy.
+
+## Day 5 — manual verification
+
+### 1. Preconditions
+- Infra: `docker compose up -d qdrant ollama ollama-init` → `docker compose wait ollama-init`
+  (auto-pulls `all-minilm`, 384d).
+- Corpus ingested into `devrag_bge_384` (Day-2 ingest pipeline).
+- `ANTHROPIC_API_KEY` exported (`set -a; source .env; set +a`). `local` profile uses
+  Ollama for embeddings (no OpenAI key needed).
+- App: `./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http' 2>&1 | tee bootrun.log`
+
+### 2. Smoke test
+Drive each of the three router branches with one `curl` apiece. The correlation header
+makes each request greppable; `tee bootrun.log` captures the dev-pattern lines.
+```bash
+# BROAD (no topK) — router classifies → topK=10
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: broad-1' \
+  -d '{"query":"What is Quarkus?"}'
+
+# SPECIFIC (no topK) — router classifies → topK=3
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: spec-1' \
+  -d '{"query":"Set quarkus.http.port to 9090"}'
+
+# EXPLICIT topK — router skips classify
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: expl-1' \
+  -d '{"query":"anything","topK":7}'
+```
+Expected response body: `metadata.warnings` is `[]` for all three (prompt instruction #2
+now wraps the canned "not covered" sentence inside JSON). Response shape unchanged from
+Day 3.
+
+**MCP path (closes the Day-4 `topK` deferral).** `answer_question` accepts the same
+optional `topK` and the tool delegates to `RagService.answer(query, topK)` — the
+identical advisor-context write happens, so the explicit branch is exercised by both
+transports. Verify with `tools/call`:
+```bash
+SID=$(curl -sS -D - -o /dev/null -X POST localhost:8080/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
+curl -sS -X POST localhost:8080/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"answer_question","arguments":{"query":"anything","topK":7},"_meta":{"correlationId":"mcp-expl-1"}}}'
+grep mcp-expl-1 bootrun.log    # expect: src=explicit topK=7 on the retriever line (no label, no router-decision line)
+```
+
+### 3. Inspect the data
+The dev logback pattern carries the routing decision on every line emitted *inside*
+the advisor chain:
+```
+[corr=broad-1 src=router label=BROAD topK=10] - router decision …
+[corr=broad-1 src=router label=BROAD topK=10] - Retrieving chunks query='What is Quarkus?' topK=10
+[corr=broad-1 src=router label=BROAD topK=10] - Retrieved N chunks correlationId=broad-1
+```
+Pass criteria:
+- `grep broad-1 bootrun.log` shows `src=router label=BROAD topK=10` on both the
+  `tomcat-handler-N` router line **and** the `ai-advisor-N` retriever line — the
+  same `routing.*` MDC values appearing on a different thread proves
+  `ContextRegistry`-backed Reactor propagation works.
+- `grep spec-1 bootrun.log` shows `src=router label=SPECIFIC topK=3` symmetrically.
+- `grep expl-1 bootrun.log` shows `src=explicit label= topK=7` — empty label is the
+  signal that the explicit branch skipped the classifier; no "router decision" line.
+- Every retriever line's `topK=N` parameter matches the router's decision — that is
+  the seam (ADR-013 D13.1/D13.2) working end-to-end.
+- The post-chain summary `answer queryId=… chunks=N citations=N` line has empty
+  `src=/label=/topK=` because `PreRetrievalClassificationAdvisor.after()` cleared MDC. By design.
+
+### 4. Debug trail (IDE breakpoints)
+`./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http --debug-jvm'`
+suspends on 5005; attach IntelliJ.
+
+Bp 1: `PreRetrievalClassificationAdvisor.before(...)` — step through the three branches: inspect
+`request.context()` on entry vs the returned `mutate().context(ctx).build()`.
+Bp 2: `QueryClassifier.classify(...)` — inspect the rendered system prompt and the
+parsed `RoutingDecision`. Confidence + rationale are LLM output; label drives topK.
+Bp 3: `RetrievalServiceDocumentRetriever.retrieve(Query)` — inspect
+`query.context()` for `routing.topK`; step into `resolveTopK(...)` to confirm the
+defensive fallback path.
+Bp 4: `PreRetrievalClassificationAdvisor.after(...)` — confirm `MDC.remove` on each routing key.
+
+### 5. Edge cases
+a) **Router disabled.** Restart with `--app.rag.router.enabled=false`. Same three
+   curls. Grep should show `src=default` (no topK, no label). Retriever falls back
+   to `app.rag.top-k` (default 5). Caller's `topK=7` on `expl-1` is still honored
+   (still written to context by `RagService`), but logs show `src=default` because
+   the disabled branch unconditionally stamps it. Acceptable; documented in ADR-013.
+
+b) **Classifier API failure / parse failure.** Mock by exporting an invalid
+   `ANTHROPIC_API_KEY` and curling `broad-1`. Expect a WARN
+   `router-classify-parse-failed query='…'` and `src=router label=SPECIFIC topK=3`
+   (fail-safe default — narrower is safer).
+
+c) **Out-of-range `topK`.** `curl … -d '{"query":"x","topK":999}'` → REST bean
+   validation returns 400 (Day-5 `@Max(50)`). On MCP, the tool clamps to
+   `[1, MAX_TOP_K=50]` before reaching the advisor.
+
+d) **Classifier-smoke profile.** `./gradlew :backend:bootRun
+   --args='--spring.profiles.active=local,mcp-http,classifier-smoke'` should log
+   `classifier-smoke raw='…'` once at startup (Haiku response to "Is Quarkus
+   reactive?"). Validates the bean wiring without REST traffic.
+
+### 6. Comprehension prompts
+Answer in your own words before declaring Day 5 done:
+1. Why is the precedence enforced at *write-time* in the router, not at *read-time*
+   in the retriever? What would break if the retriever tried to enforce it?
+2. What does `routing.source` buy you that `routing.topK` alone doesn't?
+3. Walk through what carries the `routing.topK` value from `tomcat-handler-N` to
+   `ai-advisor-N`. Name every layer (advisor, RAA, `ContextRegistry`, Reactor hook).
+4. Two classifier-driven `ChatClient` consumers now use the single Anthropic
+   `ChatModel`. What does `spring.ai.model.chat=anthropic` actually disambiguate?
+5. ADR-013 D13.6 moved a smoke runner out of `DevRagApplication` into a profile-gated
+   component. What test failure surfaced the bug?
+
+### Notes / follow-ups
+- The `routing.*` MDC values are scoped to the advisor chain (cleared in
+  `after()`); they do not appear on the post-chain `RagService.answer queryId=…`
+  summary line. Move cleanup to a `CorrelationIdFilter`-style outer `finally` if
+  you want them on the summary line too. Trade-off documented in ADR-013 D13.5.
+- Prompt instruction #2 (`rag-system.md`) was rewritten to wrap the canned "not
+  covered" sentence inside JSON. Before that, ~30% of "not covered" responses
+  raised `structured-output-parse-failed` because the LLM emitted the raw sentence.
+- Spring AI bumped M7 → M8 mid-day. One API surprise:
+  `ChatClient.Builder.defaultOptions(...)` now takes a `ChatOptions.Builder`
+  (consumed late), not a built `ChatOptions`. See `ChatClientConfiguration`.
+- Local embedding model swapped: `bge-small-en-v1.5` (HF-only, hangs `ollama pull`)
+  → `all-minilm` (officially in Ollama's library, same 384d). Collection name
+  `devrag_bge_384` retained for stability. See ADR-003.
+
+### Corpus baseline reproducer (re-run after Day 6)
+Keep one cheap query as a fixed reproducer. If it still returns "not covered" after
+Day 6's multi-hop landing, the issue is **corpus topical alignment**, not retrieval
+orchestration — Day 6 won't fix that and the failure points at an ingestion / chunking
+follow-up, not multi-hop tuning.
+```bash
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: baseline-day5' \
+  -d '{"query":"What is Quarkus?"}'
+# Day 5 (today): chunks=3, answer="not covered" — chunks retrieved but not topically aligned.
+# Day 6 expectation: same query, chunks ≥ Day-5 count via decomposition + fusion; if still
+#                    "not covered", investigate corpus, not router/multi-hop.
+```
+
+---
+
+## Day 6 — manual verification
+
+### 1. Preconditions
+- Infra: `docker compose up -d qdrant ollama ollama-init` → `docker compose wait ollama-init`
+  (auto-pulls `all-minilm`, 384d).
+- Corpus ingested into `devrag_bge_384` (Day-2 ingest pipeline).
+- `ANTHROPIC_API_KEY` exported (`set -a; source .env; set +a`). The decomposer reuses the
+  Day-5 Haiku `@Qualifier("classifier")` bean — same key, no new credential.
+- App: `./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http' 2>&1 | tee bootrun.log`
+
+### 2. Smoke test
+
+**Smoke #1 — Day-5 regression guard (run this FIRST).** Prove that disabling multi-hop
+globally reproduces *exact* Day-5 behavior. This is the single most valuable step: if
+multi-hop ever silently breaks Day-5 retrieval, this catches it.
+```bash
+# Boot (or restart) with multi-hop OFF, then:
+# ./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http --app.rag.multihop.enabled=false'
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: mh-off-1' \
+  -d '{"query":"How do I configure HTTPS in Quarkus?"}'
+```
+Pass criteria (Day-5 shape preserved):
+- Response JSON has **no** `metadata.multihop` block.
+- `grep mh-off-1 bootrun.log` shows `mh=0` on **every** line (decomposer never ran).
+- Same `routing.label` / `routing.topK` / `src` behavior as Day-5 dev-runbook §3 (the
+  router still classifies broad/specific normally).
+- Same chunk count as the equivalent Day-5 query — multi-hop disabled is a pure passthrough.
+
+The remaining three run with multi-hop **on** (the default, so a plain boot):
+
+```bash
+# COMPOSITIONAL broad query — expect 3-4 sub-queries fused
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: mh-comp-1' \
+  -d '{"query":"How do I configure a datasource and use it with Hibernate ORM Panache?"}'
+
+# ATOMIC query — expect bypass: multihop.enabled=false in the response, mh ≤ 1
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: mh-atomic-1' \
+  -d '{"query":"What is the default value of quarkus.http.port?"}'
+
+# EXPLICIT topK — router skips classify, but the decomposer STILL runs
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: mh-expl-1' \
+  -d '{"query":"How do I secure a Quarkus app with JWT and test it?","topK":7}'
+```
+Expectations:
+- `mh-comp-1`: response has a `metadata.multihop` block with 2-4 `subQueries`;
+  `preFusionCount ≥ postFusionCount` (fusion deduped/capped); `mh=N` (N>1) on fan-out lines.
+- `mh-atomic-1`: **no** `multihop` block (single sub-query → bypass); `mh=1` or `mh=0`.
+- `mh-expl-1`: `src=explicit topK=7` on the parent path (router skipped), **but** a
+  `multihop` block is present if the decomposer split it — explicit topK and multi-hop are
+  orthogonal. Each sub-query's retriever line shows `src=multihop-sub topK=5`.
+
+### 3. Inspect the data
+```bash
+# Response metadata: the multihop block (jq)
+curl -sS … -d '{"query":"…datasource and Panache…"}' | jq '.metadata.multihop'
+# → { "subQueries": ["…","…"], "preFusionCount": N, "postFusionCount": M }
+
+# Logs: mh= field on the dev pattern + fan-out lines
+grep mh-comp-1 bootrun.log
+# [corr=mh-comp-1 src=router label=BROAD topK=10 mh=2] - multihop retrieve subQueries=2 preFusion=N postFusion=M
+# each sub-query's inner retrieval: src=multihop-sub topK=5
+```
+Pass criteria:
+- `preFusionCount` = sum of per-sub result sizes; `postFusionCount` = after RRF dedupe+cap
+  (≤ `post-fusion-cap`, default 10). `preFusionCount ≥ postFusionCount` whenever any chunk
+  was shared across sub-queries or the cap bit.
+- Each sub-query retriever line reads `src=multihop-sub topK=5` (D6.4 honesty stamp), proving
+  per-sub topK came from multi-hop config, not the parent's classifier verdict.
+- **Caveat (`mh=` on the summary line):** the post-chain `answer queryId=…` summary line shows
+  `mh=0` because `PreRetrievalClassificationAdvisor.after()` clears `multihop.*` MDC (same
+  design as Day-5 `routing.*`, ADR-013 D13.5). The `mh=N` value is on the *retrieval/fan-out*
+  lines, which is where it matters. Day-5 greps that were format-strict will now see an extra
+  `mh=…` field in the bracket — adjust any exact-match grep accordingly.
+
+### 4. Debug trail (IDE breakpoints)
+`./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http --debug-jvm'`
+suspends on 5005; attach IntelliJ.
+
+Bp 1: `QueryDecomposer.decompose(...)` — inspect the rendered prompt and parsed
+`Decomposition`; confirm the truncation/fail-safe paths (atomic → single-element list).
+Bp 2: `PreRetrievalClassificationAdvisor.before(...)` parallel section — set a breakpoint
+on the `CompletableFuture.allOf(...).join()`; inspect that both futures are in flight
+(router + decomposer) on virtual threads before the join returns. Confirms parallelism.
+Bp 3: `MultiQueryDocumentRetriever.retrieve(Query)` — inspect `query.context()` for
+`multihop.enabled` + `multihop.subQueries`; step into the fan-out loop and confirm N
+`subQueryFrom(...)` Query objects each carry `routing.topK=perSubTopK` and
+`routing.source=multihop-sub`.
+Bp 4: `RrfFuser.fuse(...)` — inspect the per-id accumulator scores; confirm a chunk present
+in multiple lists outranks one present in a single list, and `rrf_score` lands in metadata
+(not `Document.score`).
+
+### 5. Edge cases
+a) **Multi-hop disabled globally.** `--app.rag.multihop.enabled=false` → smoke #1 above.
+   Decomposer never invoked; wrapper always delegates to the inner retriever.
+b) **Decomposer LLM failure.** Export an invalid `ANTHROPIC_API_KEY` (or break the prompt) and
+   curl `mh-comp-1`. Expect a WARN `decompose-failed query='…'` and fail-safe to a
+   single-element list → `multihop.enabled=false` for that request, retrieval proceeds as
+   single-query. The request never breaks.
+c) **max-sub-queries truncation.** If the LLM returns >4 sub-queries, expect WARN
+   `decompose-over-cap query='…' got=N cap=4; truncating`; only 4 sub-queries fan out.
+d) **Identical sub-queries.** If the decomposer emits near-duplicate sub-queries, RRF still
+   dedupes by `Document.id` — the same chunk retrieved twice fuses to one entry with a higher
+   `rrf_score` (multi-list agreement). No double-counting in the fused list.
+e) **Empty retrieval across all sub-queries.** RRF returns `[]`; RAA's `allowEmptyContext=true`
+   (ADR-011) lets the LLM produce a graceful "not covered" answer instead of erroring.
+   `preFusionCount=0`, `postFusionCount=0`.
+
+### 6. Comprehension prompts
+Answer in your own words before declaring Day 6 done:
+1. Why is fusion rank-based (RRF) rather than score-based? What goes wrong if you fuse on
+   the raw similarity scores from different sub-queries?
+2. Why does fusion live in a wrapper `DocumentRetriever` and not in an advisor? What does
+   RAA's single retrieve→augment contract have to do with it?
+3. Sketch the latency profile of a compositional query vs a single broad query. Where does
+   the decomposer round-trip hide, and why is the fan-out ~1 retrieval of wall-clock?
+4. Re-run the Day-5 corpus-baseline reproducer ("What is Quarkus?") with multi-hop on. Did
+   the chunk count / answer change? What does each outcome tell you (multi-hop helped vs
+   corpus topical-alignment issue)?
+
+### Notes / follow-ups
+- `mh=` on the post-chain summary line is `0` by design (MDC cleared in `after()`); see §3
+  caveat and ADR-013 D13.5. If Day-8 per-request metrics need it later, the snapshot-restore
+  pattern (CLAUDE.md §12) applies to `multihop.*` exactly as to `routing.*`.
+- `RrfFuser` copies metadata into a fresh map before adding `rrf_score` — `Document.mutate()`
+  shares the original metadata reference, so writing through it would leak into the input doc
+  (regression-tested in `RrfFuserTest.fuse_doesNotMutateInputAndPreservesScore`).

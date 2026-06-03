@@ -2,13 +2,18 @@ package com.devrag.agent;
 
 import com.devrag.agent.internal.CitationHydrator;
 import com.devrag.agent.internal.LlmRagAnswer;
+import com.devrag.agent.internal.PreRetrievalClassificationAdvisor;
+// RoutingKeys is in the same package; explicit import not required, but referenced via fully
+// qualified name in javadoc to avoid ambiguity. Code body uses RoutingKeys.* directly.
 import com.devrag.common.Mdc;
+import com.devrag.common.MultihopMetadata;
 import com.devrag.common.QueryRequest;
 import com.devrag.common.QueryResponse;
 import com.devrag.common.ResponseMetadata;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -16,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.document.Document;
@@ -34,6 +40,7 @@ public class RagService {
 
     private final ChatClient chatClient;
     private final RetrievalAugmentationAdvisor ragAdvisor;
+    private final PreRetrievalClassificationAdvisor classificationAdvisor;
     private final CitationHydrator citationHydrator;
     private final String systemPrompt;
     private final String model;
@@ -42,12 +49,14 @@ public class RagService {
     public RagService(
             ChatClient.Builder chatClientBuilder,
             RetrievalAugmentationAdvisor ragAdvisor,
+            PreRetrievalClassificationAdvisor classificationAdvisor,
             CitationHydrator citationHydrator,
             @Value("classpath:prompts/rag-system.md") Resource systemPromptResource,
             @Value("${spring.ai.anthropic.chat.model}") String model,
             @Value("${quarkus.docs.ref}") String quarkusRef) {
         this.chatClient = chatClientBuilder.build();
         this.ragAdvisor = ragAdvisor;
+        this.classificationAdvisor = classificationAdvisor;
         this.citationHydrator = citationHydrator;
         // Render the static part of the prompt once, substituting the format placeholder with
         // BeanOutputConverter's JSON schema. String.replace is used instead of PromptTemplate
@@ -57,37 +66,32 @@ public class RagService {
         this.quarkusRef = quarkusRef;
     }
 
-    /**
-     * Convenience overload for callers holding a raw query + optional topK (e.g. the {@code
-     * answer_question} MCP tool). Delegates to {@link #answer(QueryRequest)} so the full Day-3 RAG
-     * pipeline — RAA retrieval, structured output, citation hydration — is reused unchanged.
-     *
-     * <p>NOTE: per-request {@code topK} is not yet honored by retrieval. The RAA {@code
-     * DocumentRetriever} uses the fixed {@code app.rag.top-k} value, so {@code topK} is carried
-     * through {@link QueryRequest} but does not change retrieval depth. This matches the REST
-     * path's current behavior; wiring topK into retrieval is a separate (Day 5/6) concern.
-     */
+    /** Convenience overload (e.g. the {@code answer_question} MCP tool). */
     public QueryResponse answer(String query, @Nullable Integer topK) {
         return answer(new QueryRequest(query, topK));
     }
 
     public QueryResponse answer(QueryRequest request) {
-        // RAA runs retrieval + LLM inside .call(); we time the whole advised call (ragMs) and the
-        // citation hydration (hydrationMs). Documents are returned via ChatResponse metadata.
-        var rag = timed(() -> callLlm(request.query()));
-        var documents = extractDocuments(rag.value());
-        var parsed = parse(rag.value());
+        // Documents come back via ChatResponse metadata; the multi-hop summary rides the
+        // ChatClientResponse advisor context (the retriever writes the counts, RAA preserves them).
+        var rag = timed(() -> callLlm(request));
+        ChatClientResponse clientResponse = rag.value();
+        ChatResponse chatResponse = clientResponse.chatResponse();
+        var documents = extractDocuments(chatResponse);
+        var parsed = parse(chatResponse);
         var hydration =
                 timed(() -> citationHydrator.hydrate(parsed.citedSourceIndices(), documents));
+        MultihopMetadata multihop = multihopMetadataOf(clientResponse.context());
 
         String queryId = correlationId();
         log.debug(
-                "answer queryId={} chunks={} citations={} ragMs={} hydrationMs={}",
+                "answer queryId={} chunks={} citations={} ragMs={} hydrationMs={} multihop={}",
                 queryId,
                 documents.size(),
                 hydration.value().size(),
                 rag.millis(),
-                hydration.millis());
+                hydration.millis(),
+                multihop != null);
 
         return new QueryResponse(
                 queryId,
@@ -99,17 +103,48 @@ public class RagService {
                         rag.millis(),
                         hydration.millis(),
                         quarkusRefOf(documents),
-                        parsed.warnings()));
+                        parsed.warnings(),
+                        multihop));
     }
 
-    private ChatResponse callLlm(String query) {
+    /**
+     * Runs the advised call (classification → RAA). Returns {@link ChatClientResponse} (not just
+     * {@link ChatResponse}) for its post-chain advisor context, which carries the multi-hop counts.
+     * An explicit request {@code topK} is pre-written to the context so the advisor skips classify.
+     */
+    private ChatClientResponse callLlm(QueryRequest request) {
+        Integer topK = request.topK();
         return chatClient
                 .prompt()
-                .advisors(ragAdvisor)
+                .advisors(
+                        spec -> {
+                            spec.advisors(classificationAdvisor, ragAdvisor);
+                            if (topK != null) {
+                                spec.param(RoutingKeys.CTX_TOP_K, topK);
+                                spec.param(RoutingKeys.CTX_SOURCE, RoutingKeys.SRC_EXPLICIT);
+                            }
+                        })
                 .system(systemPrompt)
-                .user(query)
+                .user(request.query())
                 .call()
-                .chatResponse();
+                .chatClientResponse();
+    }
+
+    /** Multi-hop block from the post-chain context, or {@code null} when multi-hop did not run. */
+    @SuppressWarnings("unchecked")
+    private static @Nullable MultihopMetadata multihopMetadataOf(Map<String, Object> context) {
+        if (!Boolean.TRUE.equals(context.get(MultihopKeys.CTX_ENABLED))) {
+            return null;
+        }
+        Object subQueries = context.get(MultihopKeys.CTX_SUB_QUERIES);
+        List<String> subs = subQueries instanceof List<?> list ? (List<String>) list : List.of();
+        int pre = intOrZero(context.get(MultihopKeys.CTX_PRE_FUSION_COUNT));
+        int post = intOrZero(context.get(MultihopKeys.CTX_POST_FUSION_COUNT));
+        return new MultihopMetadata(subs, pre, post);
+    }
+
+    private static int intOrZero(@Nullable Object value) {
+        return value instanceof Integer i ? i : 0;
     }
 
     private List<Document> extractDocuments(ChatResponse response) {

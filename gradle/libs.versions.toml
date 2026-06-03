@@ -2,7 +2,7 @@
 java                  = "25"
 gradle-wrapper        = "9.5.1"
 spring-boot           = "4.0.6"
-spring-ai             = "2.0.0-M7"
+spring-ai             = "2.0.0-M8"
 spring-modulith       = "2.0.0"
 
 qdrant-client         = "1.17.0"

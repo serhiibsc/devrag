@@ -73,7 +73,7 @@ and the Qdrant host/port are hard-coded in `application-local.yml` (localhost:63
 
 ```bash
 docker compose up -d qdrant          # Qdrant on :6333 (HTTP) / :6334 (gRPC)
-ollama serve                         # then: ollama pull bge-small-en-v1.5
+ollama serve                         # then: ollama pull all-minilm
 ```
 
 If you don't want to run Ollama, use `--spring.profiles.active=localai,mcp-stdio` and set a real

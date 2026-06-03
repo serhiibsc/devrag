@@ -86,6 +86,6 @@ class CorrelationIdHttpPropagationTest {
                 queryId,
                 "answer",
                 List.of(),
-                new ResponseMetadata("claude-sonnet-4-6", 0, 10L, 200L, "3.36.0", List.of()));
+                new ResponseMetadata("claude-sonnet-4-6", 0, 10L, 200L, "3.36.0", List.of(), null));
     }
 }

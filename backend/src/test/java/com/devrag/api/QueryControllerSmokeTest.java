@@ -48,6 +48,9 @@ import org.testcontainers.qdrant.QdrantContainer;
                     + "org.springframework.ai.model.ollama.autoconfigure.OllamaApiAutoConfiguration",
             "spring.ai.anthropic.api-key=test-key",
             "ingest.embed-guard.enabled=false",
+            // Day-5 router off in the smoke test: keeps the canned ChatModel mock single-call and
+            // deterministic. The router has its own dedicated unit tests.
+            "app.rag.router.enabled=false",
         })
 @AutoConfigureMockMvc
 @Testcontainers

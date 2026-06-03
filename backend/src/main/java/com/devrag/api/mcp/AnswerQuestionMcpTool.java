@@ -38,15 +38,16 @@ public class AnswerQuestionMcpTool {
 
     private static final String PARAM_QUERY_DESCRIPTION = "The Quarkus question to answer.";
     private static final String PARAM_TOP_K_DESCRIPTION =
-            "Documentation chunks to retrieve (1-20, default 5).";
+            "Optional. Number of documentation chunks to retrieve (1-50). If omitted, the query"
+                    + " router auto-selects (broad → 10, specific → 3).";
 
     // Markdown rendering
     private static final String MD_SOURCES_HEADER = "\n\n**Sources:**\n";
     private static final String MD_CITATION_DOT = ". ";
     private static final String MD_URL_SEPARATOR = " — ";
 
-    private static final int DEFAULT_TOP_K = 5;
-    private static final int MAX_TOP_K = 20;
+    /** Matches {@code @Max} on {@link com.devrag.common.QueryRequest#topK()}. */
+    private static final int MAX_TOP_K = 50;
 
     private final RagService ragService;
 
@@ -74,9 +75,13 @@ public class AnswerQuestionMcpTool {
                 });
     }
 
-    private static Integer normalizeTopK(@Nullable Integer topK) {
+    /**
+     * Clamps an explicit {@code topK} to {@code [1, MAX_TOP_K]}; passes {@code null} through so the
+     * Day-5 router classifies the query and picks {@code topK} (see {@code RagService.callLlm}).
+     */
+    private static @Nullable Integer normalizeTopK(@Nullable Integer topK) {
         if (topK == null) {
-            return DEFAULT_TOP_K;
+            return null;
         }
         return Math.max(1, Math.min(topK, MAX_TOP_K));
     }

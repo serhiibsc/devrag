@@ -66,3 +66,9 @@ app:
   rag:
     top-k: 5
     similarity-threshold: 0.5
+    multihop:
+      enabled: true
+      per-sub-top-k: 5
+      post-fusion-cap: 10
+      rrf-k: 60
+      max-sub-queries: 4
