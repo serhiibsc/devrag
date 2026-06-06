@@ -557,3 +557,115 @@ Answer in your own words before declaring Day 6 done:
 - `RrfFuser` copies metadata into a fresh map before adding `rrf_score` — `Document.mutate()`
   shares the original metadata reference, so writing through it would leak into the input doc
   (regression-tested in `RrfFuserTest.fuse_doesNotMutateInputAndPreservesScore`).
+
+## Day 7 — manual verification
+
+### 1. Preconditions
+- Infra + corpus: same as Day 6 (Qdrant up, corpus ingested into the active collection).
+- `ANTHROPIC_API_KEY` exported (`set -a; source .env; set +a`).
+- Backend: `./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http' 2>&1 | tee bootrun.log`
+  (or `localai,mcp-http` for the OpenAI-embeddings local variant — match the ingested collection).
+- Frontend: `cd frontend && npm install && npm run dev` → Vite on `http://localhost:5173`.
+  The backend's default `CORS_ALLOWED_ORIGIN` already allows that origin.
+
+### 2. Smoke test
+
+**Smoke #1 — Day-6 regression guard (run FIRST).** The sync endpoint must be byte-for-byte
+Day-6 behavior; the streaming work must not have touched it.
+```bash
+curl -sS -X POST localhost:8080/api/query \
+  -H 'Content-Type: application/json' -H 'X-Correlation-Id: d7-sync-1' \
+  -d '{"query":"How do I configure HTTPS in Quarkus?"}' | jq '{answer, citations: (.citations|length), multihop: .metadata.multihop}'
+```
+Pass: same shape as Day 6 (`answer` + hydrated `citations` + optional `multihop` block). Still
+`BeanOutputConverter` JSON under the hood — no `CITED:` text leaks into `answer`.
+
+**Smoke #2 — streaming endpoint.** Raw SSE frames; watch `event: token` deltas arrive, then a
+single `event: citations`.
+```bash
+curl -N -sS -X POST localhost:8080/api/query/stream \
+  -H 'Content-Type: application/json' -H 'X-Session-Id: smoke-sess-1' \
+  -d '{"query":"What is Quarkus?"}'
+```
+Pass: a sequence of `event:token` / `data:<prose>` frames (clean prose, **no** `{"answer"` JSON,
+**no** `CITED:` line), then one `event:citations` / `data:[…]` frame. No `event:warning` on a
+well-formed answer.
+
+**Smoke #3 — memory across two requests (same session).** The second request must see the first.
+```bash
+curl -N -sS -X POST localhost:8080/api/query/stream -H 'Content-Type: application/json' \
+  -H 'X-Session-Id: mem-1' -d '{"query":"What is Quarkus Panache?"}'
+curl -N -sS -X POST localhost:8080/api/query/stream -H 'Content-Type: application/json' \
+  -H 'X-Session-Id: mem-1' -d '{"query":"How do I paginate with it?"}'
+```
+Pass: the second answer resolves "it" → Panache (the window carried the first exchange). Repeat
+with a **different** `X-Session-Id` on the second call → "it" is unresolved/asks for context
+(no shared memory).
+
+**Smoke #4 — MCP unchanged (no memory).** `answer_question` still works and is stateless
+(Day-4 contract). Via Claude Desktop or an MCP client, call `answer_question` twice with a
+follow-up "it" question — the second must NOT resolve "it" (the tool has no server memory).
+
+### 3. Inspect
+- **Frontend e2e:** at `http://localhost:5173`, type a question → tokens stream into the
+  assistant bubble, then a "Sources" footer appears. DevTools → Network → the
+  `/api/query/stream` request shows `text/event-stream` and a streaming response body.
+- **Session id:** DevTools → Application → Session Storage → `devrag.sessionId` is a UUID;
+  it is sent as `X-Session-Id` on each request and survives reloads, resets on a new tab.
+- **Log bracket:** `grep d7-sync-1 bootrun.log` (sync) vs a stream correlation id — stream
+  lines carry `stream=true sess=<id>`; sync lines `stream=false`. The keys propagate onto the
+  `ai-advisor-N` / `boundedElastic` retrieval threads (same Reactor seam as `corr`/`routing`).
+
+### 4. Debug trail (IDE breakpoints)
+`./gradlew :backend:bootRun --args='--spring.profiles.active=local,mcp-http --debug-jvm'` (5005).
+
+- Bp 1: `CorrelationIdFilter.doFilterInternal(...)` — confirm `correlationId`, `session.id`
+  (from `X-Session-Id`), and `streaming` (from the path) are all put into MDC before the chain
+  runs, and removed in the `finally`. The controller itself sets no MDC.
+- Bp 2: `RagService.streamAnswer(...)` `.handle(...)` lambda — watch the buffer accumulate; the
+  delta that first makes the buffer contain `\nCITED:` flips `citedReached` and stops emitting.
+- Bp 3: `RagService.citationEvents(...)` — the stream-completion citation parse; inspect the
+  regex match group and the hydrated `Citation` list (the terminal `citations` event).
+- Bp 4: `MessageChatMemoryAdvisor.before/after` — on the second same-session request, confirm
+  the retrieved history contains the first exchange; on an MCP call, confirm the advisor is
+  absent from the chain.
+- Bp 5: frontend `sseClient.ts` `parseFrame` — set a breakpoint and confirm `data:` is sliced
+  with no trimming (prose whitespace preserved) and the discriminated `SseEvent` is built.
+
+### 5. Edge cases
+a) **No session id.** Omit `X-Session-Id` → stateless (no memory advisor selection); two such
+   requests do not share context. `sess=` is blank in the log bracket.
+b) **LLM error mid-stream.** Break `ANTHROPIC_API_KEY` and hit `/api/query/stream` → an
+   `event:error` frame, then the Flux completes (no hang, no half-open SSE).
+c) **Missing/malformed `CITED:` line.** If the model omits or mangles the citation line →
+   `event:citations` with `data:[]` + `event:warning` `data:citation-line-missing`. The prose
+   tokens still streamed fine.
+d) **CORS preflight (allowed).** `curl -i -X OPTIONS localhost:8080/api/query/stream -H 'Origin: http://localhost:5173' -H 'Access-Control-Request-Method: POST'`
+   → `200` + `Access-Control-Allow-Origin: http://localhost:5173`.
+e) **CORS preflight (rejected).** Same with `-H 'Origin: https://evil.example.com'` → `403`
+   (Invalid CORS request). `/mcp` is not CORS-mapped at all.
+f) **sessionStorage cleared mid-conversation.** In the UI, clear Session Storage (or open a new
+   tab) → a fresh `devrag.sessionId` is minted, memory resets, "it" no longer resolves.
+
+### 6. Comprehension prompts
+Answer in your own words before declaring Day 7 done:
+1. Why does returning `Flux<ServerSentEvent>` from a `@RestController` work **without** a
+   WebFlux runtime? What component bridges it, and what server is actually running?
+2. Why does the delimited `CITED:` streaming format preserve ADR-009, where streaming the
+   `BeanOutputConverter` JSON would not? What is the trade you accepted?
+3. Why is `MessageChatMemoryAdvisor` ordered **between** classification (-100) and retrieval
+   (0) — not before classification, not after retrieval?
+4. What would happen if MCP `answer_question` accidentally received the default (memory)
+   `ChatClient`, and how does the invariant-#16 promotion (D7.4) prevent it?
+
+### Notes / follow-ups
+- The `mvc-async-` virtual-thread executor (`WebMvcAsyncConfig`) replaces MVC's default
+  async `SimpleAsyncTaskExecutor`; without it the boot log warns "not suitable for production".
+  Boot's `applicationTaskExecutor` is unavailable (backed off by the multi-hop `Executor`).
+- All request-scoped MDC (`correlationId`, `session.id`, `streaming`) is set and cleared in
+  one place — `CorrelationIdFilter` (`session.id` from `X-Session-Id`, `streaming` from the
+  request path). The streaming Flux's reactor threads are cleaned by automatic context
+  propagation (the registered `ThreadLocalAccessor` resets each key per signal), the same
+  mechanism that already carries `correlationId` — so no per-Flux `doFinally` cleanup is
+  needed. Verified in `output.txt`: `sess=`/`stream=true` resolve on `boundedElastic`/
+  `ai-advisor` threads, and no stale values leak onto unrelated log lines.

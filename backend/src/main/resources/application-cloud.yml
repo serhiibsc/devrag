@@ -1,4 +1,8 @@
 spring:
+  # Re-enable the Redis chat-memory autoconfig that base application.yml excludes off-cloud
+  # (ADR-016). Empty list overrides the base exclude entirely (profile lists replace, not merge).
+  autoconfigure:
+    exclude: []
   kafka:
     bootstrap-servers: ${REDPANDA_BROKERS}
     security:
@@ -23,6 +27,27 @@ spring:
         collection-name: devrag_oai_1536
         use-tls: true
         initialize-schema: true
+    chat:
+      memory:
+        # Durable REST chat memory (ADR-016). Prefix verified against M8
+        # RedisChatMemoryProperties (@ConfigurationProperties("spring.ai.chat.memory.redis")) —
+        # NOT `...repository.redis`. The autoconfig builds an unauthenticated, plaintext
+        # JedisPooled(host, port) from this prefix only — no password/TLS field exists, so cloud
+        # Redis = GCP Memorystore Basic, no AUTH, no in-transit TLS, private IP over the Serverless
+        # VPC connector (Day 11). host/port arrive via Secret Manager → env (invariant 4).
+        redis:
+          host: ${REDIS_HOST}
+          port: ${REDIS_PORT:6379}
+          # Storage-hygiene/privacy cap, orthogonal to the app.chat.memory.window count cap —
+          # both evictions apply (ADR-016 dual eviction).
+          time-to-live: 24h
+          # Create the RediSearch index on boot (findConversationIds queries it).
+          initialize-schema: true
+
+app:
+  cors:
+    # No default in cloud: the deploy workflow injects the UI's Cloud Run origin (ADR-015 D7.8).
+    allowed-origin: ${CORS_ALLOWED_ORIGIN}
 
 server:
   port: 8080

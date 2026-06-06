@@ -7,11 +7,17 @@ Built as 9-day interview material demonstrating deep integration (not just usage
 ## Run locally
 
 ```bash
-# Prerequisites: Docker, Java 25, OPENAI_API_KEY, ANTHROPIC_API_KEY
+# Prerequisites: Docker, Java 25, Node 20+, OPENAI_API_KEY, ANTHROPIC_API_KEY
 cp .env.example .env && $EDITOR .env
 docker compose up -d          # starts Qdrant (+ Ollama + Redpanda in local profile)
 ./gradlew :backend:bootRun --args='--spring.profiles.active=local'
 curl http://localhost:8080/actuator/health
+```
+
+Frontend chat UI (Vite dev server on http://localhost:5173, talks to the backend above):
+
+```bash
+cd frontend && npm install && npm run dev
 ```
 
 ## Code quality

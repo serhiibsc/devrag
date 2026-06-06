@@ -34,6 +34,17 @@ Both registration paths (starter `@McpTool` and bare-SDK handler) read
 `_meta.correlationId` natively; UUID generation is fallback only when the
 client omits the field. No asymmetry between paths.
 
+**Day-7 closure (ADR-015 D7.4).** When REST memory landed on Day 7,
+`RagService.answer` was refactored to take the `ChatClient` as a parameter
+rather than holding its own. The caller now selects the client: the REST path
+passes the default `@Primary` bean; MCP tools pass `@Qualifier("mcpStateless")`.
+Memory is applied per call by `RagService`, gated on an `X-Session-Id` (ADR-015
+D7.7), and MCP never supplies one — so the "REST keeps memory / MCP stays
+stateless" split is enforced both by the qualifier at the injection site and by
+the session gate at the call site. Invariant #16 is promoted to its positive form and guarded by
+`McpToolArchitectureTest` (ArchUnit fails the build if a default `ChatClient`
+is injected anywhere under `com.devrag.api.mcp`).
+
 ### D12.3 — Bare-SDK tool registered on the starter's server bean
 `search_docs` is built via `io.modelcontextprotocol:mcp` APIs and registered
 on the auto-configured `McpSyncServer` bean (one server, mixed registration

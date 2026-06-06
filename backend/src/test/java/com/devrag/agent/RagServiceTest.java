@@ -21,36 +21,42 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.codec.ServerSentEvent;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith(MockitoExtension.class)
 class RagServiceTest {
 
-    @Mock ChatClient.Builder chatClientBuilder;
     @Mock ChatClient chatClient;
     @Mock ChatClient.ChatClientRequestSpec chatClientRequestSpec;
     @Mock ChatClient.CallResponseSpec callResponseSpec;
+    @Mock ChatClient.StreamResponseSpec streamResponseSpec;
     @Mock RetrievalAugmentationAdvisor ragAdvisor;
     @Mock PreRetrievalClassificationAdvisor classificationAdvisor;
+    @Mock MessageChatMemoryAdvisor memoryAdvisor;
 
     CitationHydrator citationHydrator = new CitationHydrator();
     RagService ragService;
 
     @BeforeEach
     void setUp() {
-        when(chatClientBuilder.build()).thenReturn(chatClient);
         ragService =
                 new RagService(
-                        chatClientBuilder,
                         ragAdvisor,
                         classificationAdvisor,
+                        memoryAdvisor,
                         citationHydrator,
+                        JsonMapper.builder().build(),
                         new ClassPathResource("prompts/rag-system.md"),
+                        new ClassPathResource("prompts/rag-system-streaming.md"),
                         "claude-sonnet-4-6",
                         "3.36.0");
     }
@@ -81,7 +87,8 @@ class RagServiceTest {
                 "{\"answer\":\"Use quarkus.http.ssl-* properties.\",\"citedSourceIndices\":[1]}",
                 List.of(doc));
 
-        var response = ragService.answer(new QueryRequest("How do I configure HTTPS?", null));
+        var response =
+                ragService.answer(new QueryRequest("How do I configure HTTPS?", null), chatClient);
 
         assertThat(response.queryId()).isEqualTo("test-corr-id");
         assertThat(response.answer()).contains("quarkus.http.ssl");
@@ -98,7 +105,7 @@ class RagServiceTest {
     void parseFallback_whenLlmReturnsInvalidJson() {
         stubChatClientChain("NOT_JSON_AT_ALL", List.of());
 
-        var response = ragService.answer(new QueryRequest("test", null));
+        var response = ragService.answer(new QueryRequest("test", null), chatClient);
 
         assertThat(response.answer()).isEqualTo("NOT_JSON_AT_ALL");
         assertThat(response.citations()).isEmpty();
@@ -119,7 +126,7 @@ class RagServiceTest {
                         5);
         stubChatClientChain("{\"answer\":\"ok\",\"citedSourceIndices\":[]}", List.of(), ctx);
 
-        var response = ragService.answer(new QueryRequest("compositional", null));
+        var response = ragService.answer(new QueryRequest("compositional", null), chatClient);
 
         var multihop = response.metadata().multihop();
         assertThat(multihop).isNotNull();
@@ -135,7 +142,7 @@ class RagServiceTest {
                 List.of(),
                 Map.of(com.devrag.agent.MultihopKeys.CTX_ENABLED, false));
 
-        var response = ragService.answer(new QueryRequest("atomic", null));
+        var response = ragService.answer(new QueryRequest("atomic", null), chatClient);
 
         assertThat(response.metadata().multihop()).isNull();
     }
@@ -144,10 +151,122 @@ class RagServiceTest {
     void noChunks_returnsEmptyCitations() {
         stubChatClientChain("{\"answer\":\"Not covered.\",\"citedSourceIndices\":[]}", List.of());
 
-        var response = ragService.answer(new QueryRequest("Who won the World Series?", null));
+        var response =
+                ragService.answer(new QueryRequest("Who won the World Series?", null), chatClient);
 
         assertThat(response.citations()).isEmpty();
         assertThat(response.metadata().chunksRetrieved()).isZero();
+    }
+
+    @Test
+    void streamAnswer_emitsCleanProseTokens_thenCitations_andSuppressesCitedLine() {
+        var doc =
+                Document.builder()
+                        .id("id-0")
+                        .text("Quarkus SSL text")
+                        .metadata(
+                                Map.of(
+                                        "title", "SSL Guide",
+                                        "file_path", "ssl.adoc",
+                                        "source", "https://example/ssl.adoc",
+                                        "quarkus_ref", "3.36.0"))
+                        .score(0.9)
+                        .build();
+
+        // Delimited streaming format: clean prose deltas, then a trailing CITED line on the
+        // finish-reason chunk (which also carries the documents per BaseAdvisor.adviseStream).
+        stubStream(
+                List.of(
+                        clientResponse("Use the ", List.of()),
+                        clientResponse("ssl config [1].", List.of()),
+                        clientResponse("\nCITED: [1]", List.of(doc))));
+
+        List<ServerSentEvent<String>> events =
+                ragService
+                        .streamAnswer(new QueryRequest("How do I enable SSL?", null), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        // Only the prose deltas are emitted as token events; the CITED line never leaks.
+        List<ServerSentEvent<String>> tokens =
+                events.stream().filter(e -> "token".equals(e.event())).toList();
+        assertThat(tokens)
+                .extracting(ServerSentEvent::data)
+                .containsExactly("Use the ", "ssl config [1].");
+        assertThat(events).noneMatch(e -> e.data() != null && e.data().contains("CITED"));
+        // Terminal event is the hydrated citations payload.
+        ServerSentEvent<String> last = events.get(events.size() - 1);
+        assertThat(last.event()).isEqualTo("citations");
+        assertThat(last.data()).contains("SSL Guide").contains("https://example/ssl.adoc");
+        assertThat(events).extracting(ServerSentEvent::event).doesNotContain("warning", "error");
+    }
+
+    @Test
+    void streamAnswer_missingCitedLine_emitsEmptyCitations_andWarning() {
+        stubStream(List.of(clientResponse("An answer with no citation line.", List.of())));
+
+        List<ServerSentEvent<String>> events =
+                ragService
+                        .streamAnswer(new QueryRequest("missing", null), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        assertThat(events).extracting(ServerSentEvent::event).containsSubsequence("token");
+        assertCitationWarning(events);
+    }
+
+    @Test
+    void streamAnswer_malformedCitedLine_emitsEmptyCitations_andWarning() {
+        stubStream(
+                List.of(
+                        clientResponse("Some answer [1].", List.of()),
+                        clientResponse("\nCITED: [abc]", List.of())));
+
+        List<ServerSentEvent<String>> events =
+                ragService
+                        .streamAnswer(new QueryRequest("malformed", null), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        assertCitationWarning(events);
+    }
+
+    private static void assertCitationWarning(List<ServerSentEvent<String>> events) {
+        assertThat(events).extracting(ServerSentEvent::event).contains("citations", "warning");
+        ServerSentEvent<String> citations =
+                events.stream()
+                        .filter(e -> "citations".equals(e.event()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(citations.data()).isEqualTo("[]");
+        ServerSentEvent<String> warning =
+                events.stream().filter(e -> "warning".equals(e.event())).findFirst().orElseThrow();
+        assertThat(warning.data()).isEqualTo("citation-line-missing");
+    }
+
+    private ChatClientResponse clientResponse(String delta, List<Document> documents) {
+        var builder =
+                ChatResponse.builder()
+                        .generations(List.of(new Generation(new AssistantMessage(delta))));
+        if (!documents.isEmpty()) {
+            builder.metadata(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT, documents);
+        }
+        return ChatClientResponse.builder().chatResponse(builder.build()).build();
+    }
+
+    private void stubStream(List<ChatClientResponse> responses) {
+        when(chatClient.prompt()).thenReturn(chatClientRequestSpec);
+        @SuppressWarnings("unchecked")
+        Class<Consumer<ChatClient.AdvisorSpec>> consumerClass =
+                (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
+        when(chatClientRequestSpec.advisors(any(consumerClass))).thenReturn(chatClientRequestSpec);
+        when(chatClientRequestSpec.system(anyString())).thenReturn(chatClientRequestSpec);
+        when(chatClientRequestSpec.user(anyString())).thenReturn(chatClientRequestSpec);
+        when(chatClientRequestSpec.stream()).thenReturn(streamResponseSpec);
+        when(streamResponseSpec.chatClientResponse()).thenReturn(Flux.fromIterable(responses));
     }
 
     private void stubChatClientChain(String content, List<Document> documents) {

@@ -49,7 +49,8 @@ import org.testcontainers.qdrant.QdrantContainer;
                     + "org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,"
                     + "org.springframework.ai.model.ollama.autoconfigure.OllamaChatAutoConfiguration,"
                     + "org.springframework.ai.model.ollama.autoconfigure.OllamaEmbeddingAutoConfiguration,"
-                    + "org.springframework.ai.model.ollama.autoconfigure.OllamaApiAutoConfiguration",
+                    + "org.springframework.ai.model.ollama.autoconfigure.OllamaApiAutoConfiguration,"
+                    + "org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration",
             "spring.ai.anthropic.api-key=test-key",
             "ingest.embed-guard.enabled=false",
         })

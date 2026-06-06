@@ -1,11 +1,7 @@
 package com.devrag.ingestion;
 
 import com.devrag.ingestion.chunk.Chunker;
-import com.devrag.ingestion.git.QuarkusDocsCloner;
 import com.devrag.ingestion.kafka.ChunkProducer;
-import com.devrag.ingestion.parse.AsciiDocLoader;
-import com.devrag.ingestion.parse.CorpusFilter;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
@@ -15,34 +11,29 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Drives the ingestion pipeline on startup (produce profile). Safety hatch: when ingest.async=false
- * (default), calls ChunkProcessor directly. When ingest.async=true, publishes to Kafka for
- * ChunkConsumer to drain.
+ * Drives the ingestion pipeline on startup (produce profile). Pulls source documents from a
+ * {@link CorpusSource} (pluggable head, ADR-017), then chunks + dispatches. Safety hatch: when
+ * ingest.async=false (default), calls ChunkProcessor directly; when ingest.async=true, publishes to
+ * Kafka for ChunkConsumer to drain.
  */
 @Slf4j
 @Component
 @Profile("produce")
 public class IngestRunner implements ApplicationRunner {
 
-    private final QuarkusDocsCloner cloner;
-    private final CorpusFilter filter;
-    private final AsciiDocLoader loader;
+    private final CorpusSource corpusSource;
     private final Chunker chunker;
     private final ChunkProcessor processor;
     private final ChunkProducer producer;
     private final IngestProperties props;
 
     public IngestRunner(
-            QuarkusDocsCloner cloner,
-            CorpusFilter filter,
-            AsciiDocLoader loader,
+            CorpusSource corpusSource,
             Chunker chunker,
             ChunkProcessor processor,
             ChunkProducer producer,
             IngestProperties props) {
-        this.cloner = cloner;
-        this.filter = filter;
-        this.loader = loader;
+        this.corpusSource = corpusSource;
         this.chunker = chunker;
         this.processor = processor;
         this.producer = producer;
@@ -55,37 +46,29 @@ public class IngestRunner implements ApplicationRunner {
     }
 
     private void ingest() {
-        log.info("Ingestion starting (async={})", props.async());
+        var corpusId = corpusSource.corpusId();
+        log.info("Ingestion starting (corpus={}, async={})", corpusId, props.async());
 
-        Path docsDir;
+        List<RawCorpusDocument> docs;
         try {
-            docsDir = cloner.fetch();
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-            log.error("Ingestion aborted — docs clone interrupted");
-            return;
+            docs = corpusSource.load();
         } catch (Exception e) {
-            log.error("Ingestion aborted — docs clone failed: {}", e.getMessage(), e);
+            if (Thread.currentThread().isInterrupted()) {
+                log.error("Ingestion aborted — corpus load interrupted");
+            } else {
+                log.error("Ingestion aborted — corpus load failed: {}", e.getMessage(), e);
+            }
             return;
         }
 
-        List<Path> files;
-        try {
-            files = filter.findFiles(docsDir);
-        } catch (Exception e) {
-            log.error("Ingestion aborted — corpus filter failed: {}", e.getMessage(), e);
-            return;
-        }
-
-        log.info("Processing {} .adoc files", files.size());
+        log.info("Processing {} docs from corpus {}", docs.size(), corpusId);
 
         var chunks = new AtomicInteger();
         var errors = new AtomicInteger();
 
-        for (var file : files) {
+        for (var doc : docs) {
             try {
-                var loaded = loader.load(file, docsDir);
-                var docChunks = chunker.chunk(loaded);
+                var docChunks = chunker.chunk(doc);
                 chunks.addAndGet(docChunks.size());
 
                 if (props.async()) {
@@ -94,19 +77,14 @@ public class IngestRunner implements ApplicationRunner {
                     docChunks.forEach(processor::process);
                 }
             } catch (Exception e) {
-                if (e instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                    log.warn("Ingestion interrupted at {}, stopping", file.getFileName());
-                    break;
-                }
                 errors.incrementAndGet();
-                log.warn("Skipping {}: {}", file.getFileName(), e.getMessage());
+                log.warn("Skipping doc {}: {}", doc.metadata().get("file_path"), e.getMessage());
             }
         }
 
         log.info(
-                "Ingestion complete: {} files, {} chunks dispatched, {} skipped",
-                files.size(),
+                "Ingestion complete: {} docs, {} chunks dispatched, {} skipped",
+                docs.size(),
                 chunks.get(),
                 errors.get());
     }

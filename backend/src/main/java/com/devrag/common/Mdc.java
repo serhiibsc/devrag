@@ -14,4 +14,13 @@ public class Mdc {
 
     /** HTTP header carrying the correlation ID (canonical form). */
     public static final String CORRELATION_ID_HEADER = "X-Correlation-Id";
+
+    /** MDC key carrying the REST chat session ID (ADR-015 D7.7); absent on stateless/MCP paths. */
+    public static final String SESSION_ID = "session.id";
+
+    /** HTTP header carrying the REST chat session ID. */
+    public static final String SESSION_ID_HEADER = "X-Session-Id";
+
+    /** MDC key flagging the SSE streaming endpoint ({@code "true"}); absent → false (ADR-015). */
+    public static final String STREAMING = "streaming";
 }

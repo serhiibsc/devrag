@@ -48,7 +48,6 @@ Why cosine over Euclidean/Manhattan (Reddit ML thread) → https://www.reddit.co
 3. Sentence embeddings (read + run code)
 SBERT official STS docs → https://sbert.net/docs/sentence_transformer/usage/semantic_textual_similarity.html — 20-line runnable example, shows cosine/dot/Manhattan/Euclidean comparison side by side
 
-
 Reciprocal Rank Fusion — the canonical 2009 Cormack paper is short; the Wikipedia summary is enough. https://en.wikipedia.org/wiki/Reciprocal_rank_fusion
 Spring AI 2.0 DocumentRetriever interface contract — confirm retrieve(Query) signature in M8 docs; a wrapper retriever is just another implementation. https://docs.spring.io/spring-ai/reference/api/retrieval-augmentation-advisor.html
 Executors.newVirtualThreadPerTaskExecutor() lifecycle — should the executor be per-request (cheap, no shutdown ceremony needed) or a singleton bean? For 2–4 tasks per request, per-request is fine; for higher fan-out, a shared bean avoids excessive thread-builder overhead.
@@ -56,6 +55,10 @@ Executors.newVirtualThreadPerTaskExecutor() lifecycle — should the executor be
 RRF original paper (Cormack 2009) — 4 pages, gives you k=60 rationale and the corner cases: https://plg.uwaterloo.ca/~gvcormack/cormacksigir09-rrf.pdf
 Spring AI 2.0-M8 Query context propagation — confirm Query.context() is populated from ChatClientRequest.context() in the M8 source. The wrapper retriever depends on it.
 Executors.newVirtualThreadPerTaskExecutor() reuse — VTs are not pooled but the executor is; safe to declare singleton.
+
+Spring AI chat-memory repositories + Redis props/TTL: https://docs.spring.io/spring-ai/reference/api/chat-memory.html
+TestContainers Redis module (com.redis:testcontainers-redis or GenericContainer("redis")): https://java.testcontainers.org/modules/databases/
+
 
 
 Spring SseEmitter lifecycle in servlet stack — onCompletion, onTimeout, onError hooks; the gotcha is that an unhandled exception during send() doesn't auto-complete the emitter. https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html#mvc-ann-async-sse

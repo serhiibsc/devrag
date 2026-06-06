@@ -2,18 +2,22 @@ package com.devrag.agent.internal;
 
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 /**
- * Named {@link ChatClient} beans, both built from the single Anthropic {@code ChatModel} (no memory
- * advisor on either):
+ * Named {@link ChatClient} beans built from the single Anthropic {@code ChatModel}:
  *
  * <ul>
+ *   <li>default ({@code @Primary}) — the REST-path client {@code QueryController} passes into
+ *       {@link com.devrag.agent.RagService#answer}. No advisors are baked in: {@code RagService}
+ *       composes the chain per call (classification → memory → RAA). The memory advisor is added
+ *       per request <em>only when an {@code X-Session-Id} is present</em> (ADR-015 D7.7) — baking
+ *       it in here would make every session-less request fail (the advisor requires a non-null
+ *       {@code CONVERSATION_ID}).
  *   <li>{@code mcpStateless} — for MCP tools, which must be pure functions of their arguments
- *       (invariants #1/#16, ADR-012). RAA is deliberately not baked in: {@code RagService} applies
- *       it per call, so doing it here would double-apply.
+ *       (invariants #1/#16, ADR-012). MCP never supplies a session id, so no memory ever applies.
  *   <li>{@code classifier} — Haiku for the router + decomposer; cheap so it doesn't contend with
  *       the main Sonnet answer model.
  * </ul>
@@ -24,12 +28,18 @@ class ChatClientConfiguration {
     private static final String CLASSIFIER_MODEL = "claude-haiku-4-5-20251001";
 
     @Bean
-    @Qualifier("mcpStateless") ChatClient mcpStatelessChatClient(ChatClient.Builder builder) {
+    @Primary
+    ChatClient defaultChatClient(ChatClient.Builder builder) {
         return builder.build();
     }
 
     @Bean
-    @Qualifier("classifier") ChatClient classifierChatClient(ChatClient.Builder builder) {
+    ChatClient mcpStateless(ChatClient.Builder builder) {
+        return builder.build();
+    }
+
+    @Bean
+    ChatClient classifier(ChatClient.Builder builder) {
         // M8: defaultOptions takes a ChatOptions.Builder (consumed late), not a built ChatOptions.
         return builder.defaultOptions(AnthropicChatOptions.builder().model(CLASSIFIER_MODEL))
                 .build();

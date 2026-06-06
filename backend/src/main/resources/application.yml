@@ -7,6 +7,14 @@ spring:
   profiles:
     group:
       ingest: "produce,consume"
+  autoconfigure:
+    # Durable chat memory (ADR-016) is cloud-only. Hard-exclude the Redis chat-memory autoconfig
+    # everywhere by default so its RedisChatMemoryRepository never coexists with the in-memory repo
+    # (its bean conditions key on the concrete type, not the ChatMemoryRepository interface, so a
+    # bean condition alone would not suppress it). The `cloud` profile re-enables it (override to
+    # an empty list). Deterministic + GA-proof: independent of the starter's internal conditions.
+    exclude:
+      - org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration
   ai:
     model:
       chat: anthropic
@@ -72,3 +80,12 @@ app:
       post-fusion-cap: 10
       rrf-k: 60
       max-sub-queries: 4
+  chat:
+    memory:
+      # Max messages retained per REST conversation (X-Session-Id). In-memory only — Cloud Run
+      # scale-to-zero loses memory by design (ADR-004 Day-7 amendment / ADR-015 D7.7).
+      window: 20
+  cors:
+    # Single browser origin allowed to call /api/** (ADR-015 D7.8). Default = Vite dev server;
+    # cloud injects CORS_ALLOWED_ORIGIN via the deploy workflow.
+    allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}

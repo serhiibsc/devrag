@@ -27,6 +27,8 @@ dependencies {
     implementation("org.springframework.ai:spring-ai-starter-mcp-server")
     implementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
 
+    implementation("org.springframework.ai:spring-ai-starter-model-chat-memory-repository-redis")
+
     implementation(libs.qdrant.client)
 
     implementation(libs.asciidoctorj)

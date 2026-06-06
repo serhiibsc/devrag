@@ -25,6 +25,9 @@ target/
 # Node / frontend
 node_modules/
 dist/
+frontend/node_modules/
+frontend/dist/
+frontend/.env
 .env.local
 .env.development.local
 .env.test.local

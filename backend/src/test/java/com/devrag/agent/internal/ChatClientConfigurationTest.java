@@ -24,8 +24,10 @@ class ChatClientConfigurationTest {
     void mcpStatelessBean_classifierBean_andDefaultBuilder_allResolve() {
         ChatClient client = mock(ChatClient.class);
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
-        // Both beans terminate in .build(); the classifier path also goes through
-        // .defaultOptions(...) — stub the fluent return so the chain holds.
+        // All beans terminate in .build(); the classifier path also goes through
+        // .defaultOptions(...)
+        // — stub the fluent returns so the chains hold. No advisor is baked into any client bean
+        // (RagService composes the advisor chain per call), so no defaultAdvisors stub is needed.
         when(builder.defaultOptions(any(ChatOptions.Builder.class))).thenReturn(builder);
         when(builder.build()).thenReturn(client);
 

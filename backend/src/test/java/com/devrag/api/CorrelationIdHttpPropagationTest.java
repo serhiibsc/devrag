@@ -13,6 +13,7 @@ import com.devrag.common.QueryResponse;
 import com.devrag.common.ResponseMetadata;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,7 +30,8 @@ import org.springframework.test.web.servlet.MockMvc;
                     + "org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration,"
                     + "org.springframework.ai.model.ollama.autoconfigure.OllamaChatAutoConfiguration,"
                     + "org.springframework.ai.model.ollama.autoconfigure.OllamaEmbeddingAutoConfiguration,"
-                    + "org.springframework.ai.model.ollama.autoconfigure.OllamaApiAutoConfiguration",
+                    + "org.springframework.ai.model.ollama.autoconfigure.OllamaApiAutoConfiguration,"
+                    + "org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration",
             "spring.ai.anthropic.api-key=test-key",
         })
 @AutoConfigureMockMvc
@@ -43,7 +45,8 @@ class CorrelationIdHttpPropagationTest {
 
     @Test
     void echoesSuppliedCorrelationId() throws Exception {
-        when(ragService.answer(any(QueryRequest.class))).thenReturn(stubResponse("smoke-1"));
+        when(ragService.answer(any(QueryRequest.class), any(ChatClient.class)))
+                .thenReturn(stubResponse("smoke-1"));
 
         mockMvc.perform(
                         post("/api/query")
@@ -56,7 +59,8 @@ class CorrelationIdHttpPropagationTest {
 
     @Test
     void generatesCorrelationId_whenHeaderAbsent() throws Exception {
-        when(ragService.answer(any(QueryRequest.class))).thenReturn(stubResponse(null));
+        when(ragService.answer(any(QueryRequest.class), any(ChatClient.class)))
+                .thenReturn(stubResponse(null));
 
         var result =
                 mockMvc.perform(

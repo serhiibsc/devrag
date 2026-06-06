@@ -6,9 +6,11 @@ import com.devrag.common.QueryResponse;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.mcp.annotation.McpMeta;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -50,9 +52,17 @@ public class AnswerQuestionMcpTool {
     private static final int MAX_TOP_K = 50;
 
     private final RagService ragService;
+    private final ChatClient chatClient;
 
-    public AnswerQuestionMcpTool(RagService ragService) {
+    /**
+     * Injects the stateless ChatClient (invariant #16): MCP tools are pure functions of their
+     * arguments, so no {@code MessageChatMemoryAdvisor} may be in play. The qualifier is enforced
+     * by {@code McpToolArchitectureTest}.
+     */
+    public AnswerQuestionMcpTool(
+            RagService ragService, @Qualifier("mcpStateless") ChatClient chatClient) {
         this.ragService = ragService;
+        this.chatClient = chatClient;
     }
 
     @McpTool(name = TOOL_NAME, description = TOOL_DESCRIPTION)
@@ -65,7 +75,7 @@ public class AnswerQuestionMcpTool {
         return McpCorrelation.withCorrelationId(
                 meta.meta(),
                 correlationId -> {
-                    QueryResponse response = ragService.answer(query, normalizeTopK(topK));
+                    var response = ragService.answer(query, normalizeTopK(topK), chatClient);
                     log.debug(
                             "answer_question correlationId={} chunks={} citations={}",
                             correlationId,
@@ -83,7 +93,7 @@ public class AnswerQuestionMcpTool {
         if (topK == null) {
             return null;
         }
-        return Math.max(1, Math.min(topK, MAX_TOP_K));
+        return Math.clamp(topK, 1, MAX_TOP_K);
     }
 
     /**

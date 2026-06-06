@@ -1,6 +1,8 @@
 package com.devrag;
 
 import static com.devrag.common.Mdc.CORRELATION_ID;
+import static com.devrag.common.Mdc.SESSION_ID;
+import static com.devrag.common.Mdc.STREAMING;
 
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
@@ -34,6 +36,11 @@ public class DevRagApplication {
         registerMdcKey(registry, MultihopKeys.CTX_SUB_QUERY_COUNT);
         registerMdcKey(registry, MultihopKeys.CTX_PRE_FUSION_COUNT);
         registerMdcKey(registry, MultihopKeys.CTX_POST_FUSION_COUNT);
+        // Day-7 streaming/session enrichment: session.id + streaming ride the same Reactor seam so
+        // they resolve on the SSE Flux threads (boundedElastic/ai-advisor-N), not just the servlet
+        // thread where the controller sets them.
+        registerMdcKey(registry, SESSION_ID);
+        registerMdcKey(registry, STREAMING);
 
         SpringApplication.run(DevRagApplication.class, args);
     }
