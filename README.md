@@ -1,6 +1,6 @@
 # DevRAG
 
-A Java/Spring RAG service that answers questions about [Quarkus](https://quarkus.io/) using its official AsciiDoc documentation as the knowledge corpus. Exposes both a REST API and an MCP server interface consumable by Claude Desktop, Cursor, and Claude.ai.
+A Java/Spring RAG service that answers questions about [Quarkus](https://quarkus.io/) using its official AsciiDoc documentation as the knowledge corpus. Exposes both a REST API and an MCP server interface consumable by Claude Desktop and Claude.ai.
 
 Built as 9-day interview material demonstrating deep integration (not just usage) of LLMs: multi-hop retrieval, query routing, source-aware synthesis with citations, and a production-grade MCP transport.
 
@@ -44,7 +44,6 @@ graph TD
     subgraph Clients
         CD[Claude Desktop]
         UI[React Chat UI]
-        CUR[Cursor]
     end
 
     subgraph devrag-api [Cloud Run: devrag-api]
@@ -55,7 +54,7 @@ graph TD
         ING[Ingestion pipeline]
     end
 
-    CD & CUR -->|stdio / Streamable HTTP| MCP
+    CD -->|stdio / Streamable HTTP| MCP
     UI -->|SSE + JSON| REST
     REST --> AGT
     MCP --> AGT

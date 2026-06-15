@@ -4,7 +4,7 @@ WORKDIR /app
 COPY gradlew .
 COPY gradle gradle
 COPY settings.gradle.kts build.gradle.kts ./
-COPY buildSrc buildSrc
+COPY build-logic build-logic
 COPY backend/build.gradle.kts backend/
 COPY backend/src backend/src
 RUN chmod +x gradlew && ./gradlew :backend:bootJar --no-daemon -q

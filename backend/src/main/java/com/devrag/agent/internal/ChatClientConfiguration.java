@@ -1,5 +1,6 @@
 package com.devrag.agent.internal;
 
+import com.devrag.common.LlmModels;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.context.annotation.Bean;
@@ -25,7 +26,7 @@ import org.springframework.context.annotation.Primary;
 @Configuration
 class ChatClientConfiguration {
 
-    private static final String CLASSIFIER_MODEL = "claude-haiku-4-5-20251001";
+    private static final String CLASSIFIER_MODEL = LlmModels.HAIKU;
 
     @Bean
     @Primary

@@ -1,13 +1,17 @@
 package com.devrag.agent.internal;
 
+import com.devrag.agent.MetricsKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.Query;
@@ -34,6 +38,7 @@ class MultiQueryDocumentRetriever implements DocumentRetriever {
     private final int postFusionCap;
     private final int perSubTopK;
     private final RrfFuser fuser;
+    private final MeterRegistry meterRegistry;
 
     MultiQueryDocumentRetriever(
             DocumentRetriever inner,
@@ -41,17 +46,41 @@ class MultiQueryDocumentRetriever implements DocumentRetriever {
             int rrfK,
             int postFusionCap,
             int perSubTopK,
-            RrfFuser fuser) {
+            RrfFuser fuser,
+            MeterRegistry meterRegistry) {
         this.inner = inner;
         this.multihopExecutor = multihopExecutor;
         this.rrfK = rrfK;
         this.postFusionCap = postFusionCap;
         this.perSubTopK = perSubTopK;
         this.fuser = fuser;
+        this.meterRegistry = meterRegistry;
     }
 
+    /**
+     * Times the full per-request retrieval (ADR-018): records {@code devrag.rag.retrieval} and
+     * writes the raw millis into {@link Query#context()} under {@link MetricsKeys#RETRIEVAL_MS} so
+     * {@code RagService} can derive {@code llmMs}. Wrapping here (the {@code @Primary} wrapper, not
+     * the inner retriever) captures the whole cost including multi-hop fan-out — which runs in
+     * parallel, so wall-clock ≈ one retrieval. Tagged only by {@code routing.label} (low
+     * cardinality), never topK/query.
+     */
     @Override
     public List<Document> retrieve(Query query) {
+        long start = System.nanoTime();
+        try {
+            return retrieveInternal(query);
+        } finally {
+            long nanos = System.nanoTime() - start;
+            Timer.builder("devrag.rag.retrieval")
+                    .tag("routing", routingLabel(query))
+                    .register(meterRegistry)
+                    .record(nanos, TimeUnit.NANOSECONDS);
+            query.context().put(MetricsKeys.RETRIEVAL_MS, nanos / 1_000_000);
+        }
+    }
+
+    private List<Document> retrieveInternal(Query query) {
         List<String> subQueries = subQueriesOf(query);
         boolean enabled = Boolean.TRUE.equals(query.context().get(MultihopKeys.CTX_ENABLED));
 
@@ -90,6 +119,15 @@ class MultiQueryDocumentRetriever implements DocumentRetriever {
                 preFusionCount,
                 fused.size());
         return fused;
+    }
+
+    /**
+     * Low-cardinality timer tag: the classifier label, or {@code "none"} when the router didn't
+     * run.
+     */
+    private static String routingLabel(Query query) {
+        Object label = query.context().get(RoutingKeys.CTX_LABEL);
+        return label instanceof String s && !s.isBlank() ? s : "none";
     }
 
     /** Reads the sub-query list from context; tolerant of a missing/ill-typed value. */

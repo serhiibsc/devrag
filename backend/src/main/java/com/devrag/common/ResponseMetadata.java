@@ -9,6 +9,10 @@ public record ResponseMetadata(
         int chunksRetrieved,
         long retrievalMs,
         long llmMs,
+        // LLM token usage for this call (0 when the provider returned none). Surfaced for client
+        // token visibility and read by the eval harness for the cost/latency probe (ADR-018).
+        int inputTokens,
+        int outputTokens,
         String quarkusRef,
         List<String> warnings,
         // Day-6: present only when multi-hop fan-out ran for this request; omitted from JSON

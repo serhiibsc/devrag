@@ -66,6 +66,38 @@ Day 10 runs the **full matrix** with faithfulness + answer-relevance (D10.1) add
 retrieval/cost metrics, and writes the findings narrative. Full metric set:
 **Recall@K, MRR, latency, token cost, faithfulness, answer-relevance.**
 
+### D10.3 — Reference-based answer-correctness judge
+**Decision.** A **third** answer-quality metric beyond D10.1's two stock evaluators: a bespoke
+`AnswerCorrectnessJudge` (Haiku) scores the answer against the authored `goldenAnswer`, on the
+9-question `goldenAnswer` subset (D9.1), reported as a **per-cell pass-rate %** alongside
+faithfulness and relevance.
+
+**Rationale.** D10.1's two evaluators are both **reference-free** — `RelevancyEvaluator` scores the
+answer against the question + retrieved context, `FactCheckingEvaluator` scores it against the
+retrieved context; **neither consumes `goldenAnswer`**. They answer "is the answer grounded /
+on-topic", not "is it actually **right** vs the reference". Correctness is a distinct,
+interview-salient axis — and the **only** metric that uses the authored reference answers, which
+would otherwise sit unused beyond manual spot-checks.
+
+**Implementation.** A bespoke bean, **not** a Spring AI `Evaluator`. The `EvaluationRequest` contract
+is reference-free *by shape* — `userText` + context `dataList` + `response`, with **no reference
+slot**; routing the reference through `dataList` would abuse the context slot (the stock evaluators
+read it as *retrieved context*, not *ground truth*). The judge instead takes
+`(question, goldenAnswer, answer)` explicitly and emits the **same `Verdict(pass, score)`** shape the
+two stock evaluators reduce to, so all three aggregate uniformly into the per-cell pass-rate columns
+(D10.2).
+
+**Alternatives.**
+- **`Evaluator` with the reference passed via `dataList`** — reject; abuses the context slot,
+  conflating ground truth with retrieved context and misusing the stock contract.
+- **Skip it — leave `goldenAnswer` for manual review only** — reject; wastes the authored references
+  and drops the headline answer-quality axis ("is it correct") from the ablation table.
+- **External correctness framework (Ragas answer-correctness, etc.)** — reject; a second runtime and
+  language, against the JVM-native thesis (D10.1).
+
+**Cross-refs:** D9.1 (the `goldenAnswer` subset this consumes), D10.1 (the two reference-free
+evaluators it complements), D10.2 (the per-cell pass-rate aggregation it feeds).
+
 ## Alternatives considered
 - **External eval framework (Ragas / DeepEval, Python)** — reject. Adds a second runtime and
   language; Spring AI ships native evaluators (D10.1) and staying JVM-native is part of the

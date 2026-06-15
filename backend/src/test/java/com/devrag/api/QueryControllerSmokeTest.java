@@ -159,9 +159,10 @@ class QueryControllerSmokeTest {
 
         String cannedJson =
                 "{\"answer\":\"Use quarkus.http.ssl-* properties.\",\"citedSourceIndices\":[1]}";
-        // ChatClient internally calls ChatModel.getDefaultOptions().mutate() — Mockito default null
-        // would NPE; stub a real (empty) options instance.
-        when(chatModel.getDefaultOptions()).thenReturn(ChatOptions.builder().build());
+        // ChatClient internally calls ChatModel.getOptions().mutate() (renamed from
+        // getDefaultOptions() in Spring AI 2.0 RC) — Mockito default null would NPE; stub real
+        // (empty) options.
+        when(chatModel.getOptions()).thenReturn(ChatOptions.builder().build());
         when(chatModel.call(any(Prompt.class)))
                 .thenReturn(
                         new ChatResponse(
@@ -190,7 +191,7 @@ class QueryControllerSmokeTest {
      */
     @Test
     void memory_sameSession_secondRequestSeesFirstExchange() throws Exception {
-        when(chatModel.getDefaultOptions()).thenReturn(ChatOptions.builder().build());
+        when(chatModel.getOptions()).thenReturn(ChatOptions.builder().build());
         when(chatModel.call(any(Prompt.class)))
                 .thenReturn(
                         chatResponse(

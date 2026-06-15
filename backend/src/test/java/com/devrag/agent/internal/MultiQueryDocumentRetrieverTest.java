@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +37,13 @@ class MultiQueryDocumentRetrieverTest {
 
     private MultiQueryDocumentRetriever retriever() {
         return new MultiQueryDocumentRetriever(
-                inner, sameThread, RRF_K, POST_FUSION_CAP, PER_SUB_TOP_K, fuser);
+                inner,
+                sameThread,
+                RRF_K,
+                POST_FUSION_CAP,
+                PER_SUB_TOP_K,
+                fuser,
+                new SimpleMeterRegistry());
     }
 
     private static Document doc(String id) {

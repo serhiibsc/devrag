@@ -1,0 +1,107 @@
+# DevRAG evaluation golden set (ADR-018, Day 9).
+#
+# Schema (top-level list):
+#   - question:        natural-language query put to the RAG pipeline
+#     goldenSourceIds: REQUIRED list of expected source file_path values — each MUST exactly
+#                      match the `file_path` metadata stamped at ingestion (relative .adoc path
+#                      under docs/src/main/asciidoc/, e.g. "datasource.adoc"). Drives Recall@K / MRR.
+#     goldenAnswer:    OPTIONAL reference answer; present on ~8 questions, used by the Day-10
+#                      faithfulness / answer-relevance evaluators only (ignored on Days 9).
+#
+# Authoring axes (so the variant sweep produces signal on every toggle):
+#   - atomic + specific  → router should pick narrow-k; one golden file.
+#   - broad              → router should pick wide-k; broad phrasing.
+#   - compositional      → ≥2 concepts ⇒ ≥2 golden files; the decomposer fans out (multihop axis;
+#                          atomic-only questions would make the multihop ablation a no-op, ADR-014).
+#
+# file_path values verified against the quarkus@3.36.0 corpus (docs/src/main/asciidoc/).
+
+# ---------------------------------------------------------------------------
+# Atomic / specific — single concept, single golden file (router → narrow-k)
+# ---------------------------------------------------------------------------
+
+- question: "How do I configure a datasource in Quarkus?"
+  goldenSourceIds: ["datasource.adoc"]
+  goldenAnswer: "Add the JDBC driver extension for your database (e.g. quarkus-jdbc-postgresql) alongside Agroal, then configure the datasource under quarkus.datasource.* — db-kind, username, password, and jdbc.url. In dev and test, Dev Services can auto-provision a database when no jdbc.url is set."
+
+- question: "How do I schedule a task to run periodically?"
+  goldenSourceIds: ["scheduler.adoc"]
+  goldenAnswer: "Annotate a CDI bean method with @Scheduled, supplying either every (e.g. every=\"10s\") or a cron expression. Quarkus invokes the method on the scheduler's executor; no return value or arguments are required."
+
+- question: "How do I enable CORS for my HTTP endpoints?"
+  goldenSourceIds: ["security-cors.adoc"]
+  goldenAnswer: "Set quarkus.http.cors=true to enable the CORS filter, then restrict access with quarkus.http.cors.origins and the related quarkus.http.cors.* properties (methods, headers, exposed-headers). The filter applies to the application's HTTP endpoints."
+
+- question: "How do I build a native executable?"
+  goldenSourceIds: ["building-native-image.adoc"]
+  goldenAnswer: "Build with the native profile (e.g. ./mvnw package -Dnative). This requires a GraalVM/Mandrel toolchain; alternatively set -Dquarkus.native.container-build=true to build the native image inside a container without a local GraalVM installation."
+
+- question: "How do I return a JSON response from a REST endpoint?"
+  goldenSourceIds: ["rest-json.adoc"]
+  goldenAnswer: "Add a JSON extension such as quarkus-rest-jackson (or quarkus-rest-jsonb) and return a POJO from a Quarkus REST resource method; it is serialized to JSON automatically with application/json as the default content type."
+
+- question: "How do I read application configuration properties?"
+  goldenSourceIds: ["config-reference.adoc"]
+  goldenAnswer: "Quarkus configuration uses SmallRye Config (MicroProfile Config). Define properties in application.properties (or YAML / environment variables) and inject them with @ConfigProperty, or bind a group of them with @ConfigMapping. Sources are merged by precedence, with environment variables overriding files."
+
+- question: "How do I cache the result of a method call?"
+  goldenSourceIds: ["cache.adoc"]
+
+- question: "How do I send an email from a Quarkus application?"
+  goldenSourceIds: ["mailer.adoc"]
+
+- question: "How do I expose an OpenAPI definition and Swagger UI?"
+  goldenSourceIds: ["openapi-swaggerui.adoc"]
+
+- question: "How do I connect to and use Redis?"
+  goldenSourceIds: ["redis.adoc"]
+
+- question: "How do I configure logging levels and output format?"
+  goldenSourceIds: ["logging.adoc"]
+
+- question: "How do I deploy a Quarkus application to Kubernetes?"
+  goldenSourceIds: ["deploying-to-kubernetes.adoc"]
+
+- question: "How do I validate request payloads with Bean Validation?"
+  goldenSourceIds: ["validation.adoc"]
+
+# ---------------------------------------------------------------------------
+# Broad — overview phrasing (router → wide-k)
+# ---------------------------------------------------------------------------
+
+- question: "Give me an overview of how security works in Quarkus."
+  goldenSourceIds: ["security-overview.adoc"]
+  goldenAnswer: "Quarkus security authenticates a request through a configured mechanism (basic, form, mTLS, JWT, or OIDC), which an identity provider turns into a SecurityIdentity carrying roles. Endpoints are then authorized against that identity via annotations such as @RolesAllowed or configuration-based HTTP policies. The capabilities are added by the quarkus-security extension plus mechanism-specific ones (e.g. quarkus-oidc), and authentication is proactive by default."
+
+- question: "Give me an overview of using Apache Kafka with Quarkus."
+  goldenSourceIds: ["kafka.adoc"]
+
+- question: "Explain the reactive architecture of Quarkus and how it works."
+  goldenSourceIds: ["quarkus-reactive-architecture.adoc"]
+
+- question: "What is Quarkus and how do I create my first application?"
+  goldenSourceIds: ["getting-started.adoc"]
+
+# ---------------------------------------------------------------------------
+# Compositional — ≥2 concepts ⇒ ≥2 golden files (decomposer fans out)
+# ---------------------------------------------------------------------------
+
+- question: "How do I configure a datasource and use it with Hibernate ORM Panache?"
+  goldenSourceIds: ["datasource.adoc", "hibernate-orm-panache.adoc"]
+  goldenAnswer: "Configure the datasource under quarkus.datasource.* (db-kind, credentials, jdbc.url) with the matching JDBC extension, then add quarkus-hibernate-orm-panache. Model entities by extending PanacheEntity (or using a PanacheRepository), which provides active-record-style persistence over that datasource."
+
+- question: "How do I secure a REST endpoint using OIDC bearer token authentication?"
+  goldenSourceIds: ["rest.adoc", "security-oidc-bearer-token-authentication.adoc"]
+
+- question: "How do I produce Kafka messages serialized with Avro using a schema registry?"
+  goldenSourceIds: ["kafka.adoc", "kafka-schema-registry-avro.adoc"]
+  goldenAnswer: "Produce to a topic with the SmallRye Reactive Messaging Kafka connector via an @Outgoing channel or an Emitter, and add the Apicurio Avro serde extension. Configure the schema-registry URL so outgoing messages are serialized with the registered Avro schema."
+
+- question: "How do I use MongoDB with Panache and run it locally with Dev Services?"
+  goldenSourceIds: ["mongodb-panache.adoc", "mongodb-dev-services.adoc"]
+
+- question: "How do I implement a gRPC service and consume it from a client?"
+  goldenSourceIds: ["grpc-service-implementation.adoc", "grpc-service-consumption.adoc"]
+
+- question: "How do I write tests for my application and run them with continuous testing?"
+  goldenSourceIds: ["getting-started-testing.adoc", "continuous-testing.adoc"]

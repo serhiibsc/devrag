@@ -2,15 +2,114 @@
 
 ## 1. Module boundaries
 
-_TBD — populated after day 1 Modulith verification._
+Six Spring Modulith modules under `com.devrag`. Each declares its dependencies via
+`@ApplicationModule(allowedDependencies = …)` on its `package-info.java`; `ModularityTest`
+(`ApplicationModules.of(DevRagApplication.class).verify()`) fails the build on any cross-module
+access that does not go through a named-interface package (invariant #3).
 
-## 2. Query routing
+| Module | `allowedDependencies` | Responsibility |
+|---|---|---|
+| `common` | — (base leaf) | Shared DTOs (`QueryRequest` / `QueryResponse` / `Citation` / `ResponseMetadata` / `MultihopMetadata`), the `Mdc` and `LlmModels` constant holders, exception types. The thin leaf every module may depend on. |
+| `retrieval` | `common` | All `VectorStore` queries, reranking, citation assembly, and metadata-filtered retrieval (date-range + `sensitivity` Qdrant payload filtering, ADR-017). Owns **every** `VectorStore` reference (invariant #15); exposes the `RetrievalService` named interface. |
+| `ingestion` | `common` | AsciiDoc loaders, chunkers, embedding pipeline, Kafka producer/consumer. Internal sub-packages: `git`, `parse`, `chunk`, `kafka`, `embed`, `write`. Hosts the `CorpusSource` loader seam (ADR-017: Quarkus AsciiDoc = impl #1, Notion-export local-only = impl #2). |
+| `agent` | `retrieval`, `common` | Query router, multi-hop retrieval + RRF fusion, source-aware synthesis with citations. Owns Spring AI's `DocumentRetriever` adapter (over `RetrievalService`); exposes `RagService`, `RoutingKeys`, `MultihopKeys`. |
+| `api` | `agent`, `retrieval`, `common` | REST controllers, `SseEmitter` streaming, OpenAPI; MCP tools in the `com.devrag.api.mcp` sub-package (`@McpTool` methods + the bare-SDK registrar). Uses `agent` for `answer_question` (`RagService`) and `retrieval` for the bare-SDK `search_docs`, which intentionally bypasses the agent layer (ADR-012). |
+| `eval` | — (open) | Offline measurement harness (ADR-018): golden-set loading, metric computation, `ResultsWriter`, and the `@Profile("eval")` answer-quality judges. Inert in serving. |
 
-_TBD day 5._
+Types that cross a module boundary live in that module's named-interface (non-`internal`) package;
+`*.internal` packages are module-private and enforced by Modulith. Each module has an `@ModuleTest`
+verifying its boundary.
 
-## 3. Multi-hop retrieval
+## 2. Query routing (ADR-013)
 
-_TBD day 6._
+Day 5 makes retrieval query-class-aware: a broad question gets more chunks, a specific one fewer.
+Implemented as a **pre-retrieval advisor on the same `ChatClient` chain**, not a fork in
+`RagService`.
+
+### The advisor-context seam
+
+`PreRetrievalClassificationAdvisor` (`agent.internal`, `order = -100`) runs *before* RAA
+(`order = 0`). In `before()` it resolves a `topK` and writes it into `ChatClientRequest.context()`;
+RAA copies that map onto `Query.context()`, and `RetrievalServiceDocumentRetriever.retrieve(Query)`
+reads `routing.topK` at retrieve-time — even though it runs on RAA's own `ai-advisor-N` executor
+thread. One seam, no request-scoped beans, no thread-locals (all rejected — ADR-013).
+
+### Write-time precedence (three branches)
+
+| Branch | Condition | `routing.source` | Classifier call? |
+|---|---|---|---|
+| disabled | `app.rag.router.enabled=false` | `default` | no |
+| explicit | caller pre-wrote `routing.topK` (REST/MCP `topK`) | `explicit` | no — skipped |
+| router | otherwise | `router` | `QueryClassifier` (Haiku via `@Qualifier("classifier")`) → label → `topK` |
+
+The explicit branch is what lets MCP `answer_question` and REST `/api/query` honor the validated
+`topK` (1–50) end-to-end — closing the Day-4 deferral. Defaults: `router.top-k.broad=10`,
+`.specific=3`, base `app.rag.top-k=5`.
+
+### Read-time topK, single retriever
+
+`RetrievalServiceDocumentRetriever` stays a singleton with a constructor `defaultTopK`.
+`retrieve(Query)` reads `routing.topK`; a missing key or non-`Integer` value falls back to
+`defaultTopK` — defensive, never throws. This is the only place `topK` is consulted at read-time.
+
+### Propagation + observability
+
+`Hooks.enableAutomaticContextPropagation()` (Day 3) propagates only keys explicitly registered with
+`ContextRegistry`. `DevRagApplication.main()` registers `routing.topK` / `.label` / `.source` so they
+survive the Reactor hop onto `ai-advisor-N` and the in-chain retrieval log line carries the decision.
+The advisor mirrors the writes to MDC in `before()` and `MDC.remove(...)`s them in `after()` (pooled
+Tomcat threads would otherwise leak `routing.*` into the next request). The keys live in the public
+`agent.RoutingKeys` named interface — Modulith blocks root-package references to `internal` types.
+
+## 3. Multi-hop retrieval (ADR-014)
+
+Day 6 decomposes a compositional query ("configure a datasource *and* use it with Hibernate Panache")
+into sub-queries, retrieves each independently, and fuses the ranked lists — composing on the Day-5
+seam without changing it.
+
+### Wrapper retriever, not an advisor
+
+`MultiQueryDocumentRetriever` (`@Primary`) wraps the Day-5 `RetrievalServiceDocumentRetriever`. RAA
+still sees a single `DocumentRetriever`; fan-out + fusion are internal to the wrapper. (Re-entering
+the advisor chain to fan out fights RAA's single retrieve→augment contract — rejected.)
+
+### Decomposition runs parallel to the router
+
+`PreRetrievalClassificationAdvisor` fires `QueryClassifier.classify` **and**
+`QueryDecomposer.decompose` concurrently (`CompletableFuture` on the shared `multihopExecutor`) and
+joins both. Decomposition is *not* gated on the broad/specific verdict — a specific query can still be
+compositional. The decomposer reuses the same `@Qualifier("classifier")` Haiku client.
+
+### Per-sub topK via the Day-5 channel
+
+Each sub-query retrieves with `app.rag.multihop.per-sub-top-k` (default 5), not the router's
+broad/specific `topK`. The wrapper writes that value into each sub-query's `routing.topK` and stamps
+`routing.source=multihop-sub`, so the Day-5 inner retriever's read-time logic applies **unchanged**
+and its log line stays honest (`src=multihop-sub`, not a fake `src=router topK=5`).
+
+### RRF fusion
+
+`RrfFuser.fuse(rankedLists, k, cap)`: `rrfScore = Σ 1/(k + rank_i)` (1-based rank) per document across
+the lists it appears in, dedupe by `Document.id` (= `chunk_id`, ADR-008), sort descending, take top
+`cap`. `k=60`, `post-fusion-cap=10`, `max-sub-queries=4`. Rank-based (not score-based) fusion is what
+lets it merge lists whose similarity scores aren't comparable across sub-queries; a chunk surfaced by
+multiple sub-queries rises — the agreement signal a dedupe-only merge would discard.
+
+**Score policy.** `Document.score` keeps the original similarity score (Day-5 logging depends on it);
+the fused score goes to `metadata.rrf_score` on a **fresh** `Document` with a copied metadata map
+(`Document.mutate()` shares the map reference, so an in-place write would leak back into the input).
+Citation hydration is unchanged — RAA numbers the fused list `[n]`, `CitationHydrator` maps index →
+`fusedDocs.get(n-1)` (ADR-009 holds verbatim).
+
+### Bypass = exact Day-5
+
+`app.rag.multihop.enabled=false`, or a decomposition yielding ≤1 sub-query, delegates straight to the
+inner retriever — byte-identical to Day-5 retrieval (regression-guarded). Observability:
+`agent.MultihopKeys` (`subQueries`, `subQueryCount`, `preFusionCount`, `postFusionCount`) ride the
+same `ContextRegistry` seam; the response gains a `metadata.multihop` block (`@JsonInclude(NON_NULL)`,
+present only when multi-hop ran). `RagService` reads `.chatClientResponse()` (not `.chatResponse()`)
+because the fusion counts live in the post-chain advisor-context map that only the
+`ChatClientResponse` wrapper exposes.
 
 ## 4. MCP transport deep-dive (ADR-005 + ADR-012)
 
@@ -179,13 +278,67 @@ With a large enough context window (Claude 3.5+ supports 200 k tokens), the enti
 
 Day 5 router and Day 6 multi-hop are incremental agentic upgrades on top of this baseline.
 
-## 6. Streaming architecture
+## 6. Streaming architecture (ADR-015)
 
-_TBD day 7 — SseEmitter token streaming, React SSE consumer._
+Day 7 adds token-by-token streaming, opt-in REST conversation memory, and the React chat UI —
+without disturbing the sync path MCP depends on.
+
+### `Flux` on the Servlet stack — not WebFlux
+
+`QueryController` (`POST /api/query/stream`) returns `Flux<ServerSentEvent<String>>`. Spring MVC
+carries reactive return types via `ReactiveTypeHandler`, which adapts the `Flux` to an `SseEmitter`
+internally and streams over Tomcat's async servlet support — **invariant #6 holds**. The
+`spring-webflux` jar is on the classpath transitively (Spring AI's OpenAI client uses `WebClient`),
+but the running server is embedded Tomcat: *returning a reactive type from an MVC controller does not
+make the app reactive.* `WebMvcAsyncConfig` overrides the MVC async executor to a virtual-thread
+`SimpleAsyncTaskExecutor` — the default warns it is unfit for production under load, and Boot's
+`applicationTaskExecutor` backs off here because the multi-hop `Executor` bean (ADR-014 D6.5) trips
+its `@ConditionalOnMissingBean(Executor.class)`.
+
+### Delimited format, not streamed JSON
+
+Streaming the sync path's `BeanOutputConverter` envelope would emit JSON fragments (`{"answer":"…`)
+as "tokens." The stream instead uses a delimited format (prompt `rag-system-streaming.md`): the model
+writes prose, then exactly one trailing line `CITED: [n, n]` of the 1-based indices it used.
+`RagService.streamAnswer` calls `.stream().chatClientResponse()` (RAA attaches the retrieved documents
+needed for hydration only on the finish-reason response) and:
+
+- emits `token` SSE events until the running buffer first contains `\nCITED:`, then collects-but-
+  suppresses the remainder so the citation line never reaches the UI;
+- on completion parses `\nCITED:\s*\[(.*?)\]`, hydrates via `CitationHydrator`, emits one `citations`
+  event;
+- degrades a missing/malformed line to empty citations + a `warning` event (`citation-line-missing`);
+  `CITED: []` is valid (no sources used); an LLM failure emits an `error` event, then the Flux
+  completes.
+
+The sync `POST /api/query` is untouched — still `BeanOutputConverter<LlmRagAnswer>` + the original
+prompt, preserving the ADR-009/ADR-011 contract for MCP and other sync consumers.
+
+### Transport + client
+
+`POST` + JSON body + `X-Session-Id` header, parsed in the browser via `fetch().body.getReader()`.
+Native `EventSource` is rejected: GET-only, cannot send a body or custom headers, and strips one
+leading space after `data:` — which would corrupt whitespace-significant prose deltas (Spring writes
+`data:` with no padding). Frontend: Vite + React + TS + Tailwind v4; the session id is
+`crypto.randomUUID()` per tab in `sessionStorage` ("tab = conversation").
+
+### Opt-in REST memory
+
+`RagService.answer(QueryRequest, ChatClient)` — the **caller** selects the client: REST passes the
+`@Primary` default, MCP tools pass `@Qualifier("mcpStateless")` (invariant #16, guarded by
+`McpToolArchitectureTest`). `MessageChatMemoryAdvisor` is applied **per call, only when a non-blank
+`X-Session-Id` is present** — never a default advisor on either client (the advisor asserts a
+non-null conversation id, so baking it in would fail every session-less request). Order `-50`: after
+the classifier (`-100`), before RAA (`0`) — history expands the query before retrieval. Store is
+`InMemoryChatMemoryRepository` + `MessageWindowChatMemory(maxMessages = app.chat.memory.window)`
+(default 20); **no persistence** — Cloud Run scale-to-zero clears it by design (durable Redis is the
+`cloud` drop-in, ADR-016). MCP never supplies a session id, so it is always stateless (ADR-004). CORS
+(`CorsConfig`) is scoped to `/api/**` (env origin `CORS_ALLOWED_ORIGIN`); `session.id` + `streaming`
+MDC keys ride the same `ContextRegistry` seam onto the SSE Flux threads.
 
 ## 7. Deployment topology
 
-_TBD day 11 — two Cloud Run services, CORS wiring, Secret Manager, Memorystore + Serverless VPC Access connector._
+_TBD day 11 — two Cloud Run services, CORS wiring, Secret Manager, Redis Cloud free tier (RedisJSON + RediSearch; no VPC connector)._
 
 ## 8. Evaluation harness (ADR-018)
 
@@ -285,3 +438,16 @@ date-range (temporal) + `sensitivity`. It rides the existing routing seam — th
 retrieve-time parameter on `Query.context()` (ADR-013), read by the inner retriever and applied
 as a Qdrant filter; multi-hop sub-queries inherit it unchanged. The `sensitivity` schema lands
 Day 8; the date-range filter lands Day 12. The `retrieval` module owns the filter (invariant 15).
+
+## 10. References
+
+External docs and specs leaned on while building DevRAG (migrated from CLAUDE.md §9).
+
+- **MCP cheat sheet** — https://www.webfuse.com/mcp-cheat-sheet
+- **MCP spec (2025-11-25) overview** — https://modelcontextprotocol.io/
+- **Spring AI — ChatClient + Advisors** — https://docs.spring.io/spring-ai/reference/api/chatclient.html
+- **Spring AI — MCP server** — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server.html
+- **Spring Modulith reference** — https://docs.spring.io/spring-modulith/reference/
+- **Anthropic — "Building effective agents"** — https://www.anthropic.com/research/building-effective-agents
+- **Quarkus docs source (corpus)** — https://github.com/quarkusio/quarkus/tree/main/docs/src/main/asciidoc
+- **asciidoctorj** — https://github.com/asciidoctor/asciidoctorj

@@ -19,6 +19,13 @@ spring:
   kafka:
     bootstrap-servers: localhost:19092
 
+# all-minilm-L6 caps at ~256 tokens and rejects larger embed inputs (Ollama → HTTP 400, and one
+# oversized chunk skips the whole doc). The splitter counts in tiktoken but the model tokenizes in
+# WordPiece, which splits more aggressively on code/config — so the tiktoken budget must sit well
+# under 256. 128 should give a fully clean run (0 skipped); raise later only if 0-skipped holds.
+ingest:
+  chunk-size: 128
+
 logging:
   level:
     "[com.devrag]": DEBUG

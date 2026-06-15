@@ -27,4 +27,7 @@
 5. Report deviations from the prompt explicitly in the end-of-session report.
    Don't silently change scope.
 
+6. Do NOT add JavaDoc unless it documents non-obvious behavior, an API contract, or an invariant.
+   Never write constructor-for/getter/setter/param-restatement docs. When in doubt, omit it.
+
 === END OPERATING RULES ===

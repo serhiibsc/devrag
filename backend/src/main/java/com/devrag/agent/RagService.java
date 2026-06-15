@@ -11,8 +11,12 @@ import com.devrag.common.MultihopMetadata;
 import com.devrag.common.QueryRequest;
 import com.devrag.common.QueryResponse;
 import com.devrag.common.ResponseMetadata;
+import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +64,7 @@ public class RagService {
     private final MessageChatMemoryAdvisor memoryAdvisor;
     private final CitationHydrator citationHydrator;
     private final JsonMapper jsonMapper;
+    private final MeterRegistry meterRegistry;
     private final String systemPrompt;
     private final String streamingSystemPrompt;
     private final String model;
@@ -71,6 +76,7 @@ public class RagService {
             MessageChatMemoryAdvisor memoryAdvisor,
             CitationHydrator citationHydrator,
             JsonMapper jsonMapper,
+            MeterRegistry meterRegistry,
             @Value("classpath:prompts/rag-system.md") Resource systemPromptResource,
             @Value("classpath:prompts/rag-system-streaming.md") Resource streamingPromptResource,
             @Value("${spring.ai.anthropic.chat.model}") String model,
@@ -80,6 +86,7 @@ public class RagService {
         this.memoryAdvisor = memoryAdvisor;
         this.citationHydrator = citationHydrator;
         this.jsonMapper = jsonMapper;
+        this.meterRegistry = meterRegistry;
         // Render the static part of the prompt once, substituting the format placeholder with
         // BeanOutputConverter's JSON schema. String.replace is used instead of PromptTemplate
         // because the schema text contains brace characters that PromptTemplate would misparse.
@@ -106,8 +113,9 @@ public class RagService {
      * (see {@link #promptSpec}), so MCP — which never supplies a session id — is always stateless.
      */
     public QueryResponse answer(QueryRequest request, ChatClient client) {
-        // Documents come back via ChatResponse metadata; the multi-hop summary rides the
-        // ChatClientResponse advisor context (the retriever writes the counts, RAA preserves them).
+        // Documents come back via ChatResponse metadata; the multi-hop summary AND the retrieval
+        // timing ride the ChatClientResponse advisor context (the retriever writes them, RAA
+        // preserves them onto the response context).
         var rag = timed(() -> callLlm(request, client));
         ChatClientResponse clientResponse = rag.value();
         ChatResponse chatResponse = clientResponse.chatResponse();
@@ -117,13 +125,27 @@ public class RagService {
                 timed(() -> citationHydrator.hydrate(parsed.citedSourceIndices(), documents));
         MultihopMetadata multihop = multihopMetadataOf(clientResponse.context());
 
+        // Query-path timers (ADR-018). totalMs = the full advised call; retrievalMs is measured in
+        // the @Primary retriever and read back here; llmMs is the remainder. Tagged by routing
+        // label only (low cardinality, gotcha #2).
+        long totalMs = rag.millis();
+        long retrievalMs = retrievalMsOf(clientResponse.context());
+        long llmMs = Math.max(0, totalMs - retrievalMs);
+        String routing = routingLabelOf(clientResponse.context());
+        recordTimer("devrag.rag.total", totalMs, routing);
+        recordTimer("devrag.rag.llm", llmMs, routing);
+        TokenCounts tokens = recordTokens(chatResponse);
+
         String queryId = correlationId();
         log.debug(
-                "answer queryId={} chunks={} citations={} ragMs={} hydrationMs={} multihop={}",
+                "answer queryId={} chunks={} citations={} totalMs={} retrievalMs={} llmMs={}"
+                        + " hydrationMs={} multihop={}",
                 queryId,
                 documents.size(),
                 hydration.value().size(),
-                rag.millis(),
+                totalMs,
+                retrievalMs,
+                llmMs,
                 hydration.millis(),
                 multihop != null);
 
@@ -134,11 +156,59 @@ public class RagService {
                 new ResponseMetadata(
                         model,
                         documents.size(),
-                        rag.millis(),
-                        hydration.millis(),
+                        retrievalMs,
+                        llmMs,
+                        tokens.input(),
+                        tokens.output(),
                         quarkusRefOf(documents),
                         parsed.warnings(),
                         multihop));
+    }
+
+    private void recordTimer(String name, long millis, String routing) {
+        Timer.builder(name)
+                .tag("routing", routing)
+                .register(meterRegistry)
+                .record(Duration.ofMillis(millis));
+    }
+
+    /**
+     * Records token usage to the {@code devrag.rag.tokens} summary (tagged {@code
+     * type=input|output}) and returns the counts for the response metadata — extracted once, used
+     * for both.
+     */
+    private TokenCounts recordTokens(@Nullable ChatResponse response) {
+        var usage = response == null ? null : response.getMetadata().getUsage();
+        if (usage == null) {
+            return TokenCounts.ZERO;
+        }
+        int in = orZero(usage.getPromptTokens());
+        int out = orZero(usage.getCompletionTokens());
+        tokenSummary("input").record(in);
+        tokenSummary("output").record(out);
+        return new TokenCounts(in, out);
+    }
+
+    private static int orZero(@Nullable Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private record TokenCounts(int input, int output) {
+        static final TokenCounts ZERO = new TokenCounts(0, 0);
+    }
+
+    private DistributionSummary tokenSummary(String type) {
+        return DistributionSummary.builder("devrag.rag.tokens")
+                .tag("type", type)
+                .register(meterRegistry);
+    }
+
+    private static long retrievalMsOf(Map<String, Object> context) {
+        return context.get(MetricsKeys.RETRIEVAL_MS) instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private static String routingLabelOf(Map<String, Object> context) {
+        return context.get(RoutingKeys.CTX_LABEL) instanceof String s && !s.isBlank() ? s : "none";
     }
 
     /**

@@ -3,6 +3,7 @@ package com.devrag.api;
 import java.util.List;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,11 +17,18 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code cloud} — so the panel works against whichever repo is active.
  *
  * <p>This is a deliberate, scoped piercing of ADR-004's "memory opaque per-session" boundary: a
- * tracking/admin surface, not part of the chat path (which is unchanged). No auth — single-user dev
- * tool (invariant: no auth). The chat path never reads these endpoints.
+ * tracking/admin surface, not part of the chat path (which is unchanged). The chat path never reads
+ * these endpoints.
+ *
+ * <p>No auth, so it is a <strong>single-user dev tool only</strong>: {@code @Profile("!cloud")}
+ * keeps it off the public deployment, where these unauthenticated endpoints (enumerate sessions,
+ * read any conversation, delete any conversation) would be a cross-user data-exposure + destructive
+ * surface. If admin access on {@code cloud} is ever needed, it must land behind authentication
+ * first.
  */
 @RestController
 @RequestMapping("/api/admin/conversations")
+@Profile("!cloud")
 class AdminConversationController {
 
     private final ChatMemoryRepository repository;

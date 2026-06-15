@@ -1,6 +1,7 @@
 package com.devrag.ingestion.chunk;
 
 import com.devrag.ingestion.RawCorpusDocument;
+import com.devrag.ingestion.internal.IngestMetrics;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -17,19 +19,30 @@ import org.springframework.stereotype.Component;
 @Profile({"produce", "consume"})
 public class Chunker {
 
-    // 800 tokens per chunk, 100-char minimum, skip < 5 chars, unbounded count, keep separators
-    private static final TokenTextSplitter SPLITTER =
-            TokenTextSplitter.builder()
-                    .withChunkSize(800)
-                    .withMinChunkSizeChars(100)
-                    .withMinChunkLengthToEmbed(5)
-                    .withMaxNumChunks(10000)
-                    .withKeepSeparator(true)
-                    .build();
+    private final TokenTextSplitter splitter;
+    private final IngestMetrics metrics;
 
     /**
-     * Splits a raw corpus document into Spring AI Documents. Each Document gets a deterministic UUID
-     * id (type-3, MD5-based) from "filePath:chunkIndex" — the Qdrant point ID for idempotent
+     * Chunk size is embedding-model-bound, not a universal constant: {@code 800} suits OpenAI
+     * (8191-token window), but all-minilm-L6 caps at ~256 tokens and rejects larger inputs (Ollama
+     * returns HTTP 400 → the whole doc is skipped). The {@code local}/Ollama profile overrides this
+     * to ~220. Same calibration class as {@code app.rag.similarity-threshold} (CLAUDE.md §12).
+     */
+    public Chunker(@Value("${ingest.chunk-size:800}") int chunkSize, IngestMetrics metrics) {
+        this.metrics = metrics;
+        this.splitter =
+                TokenTextSplitter.builder()
+                        .withChunkSize(chunkSize)
+                        .withMinChunkSizeChars(100)
+                        .withMinChunkLengthToEmbed(5)
+                        .withMaxNumChunks(10000)
+                        .withKeepSeparator(true)
+                        .build();
+    }
+
+    /**
+     * Splits a raw corpus document into Spring AI Documents. Each Document gets a deterministic
+     * UUID id (type-3, MD5-based) from "filePath:chunkIndex" — the Qdrant point ID for idempotent
      * re-runs.
      *
      * <p>Source-level metadata (file_path, source, title, quarkus_ref, sensitivity) rides in from
@@ -45,7 +58,7 @@ public class Chunker {
         }
 
         var seed = new Document(doc.text(), new HashMap<>(doc.metadata()));
-        var raw = SPLITTER.apply(List.of(seed));
+        var raw = splitter.apply(List.of(seed));
 
         var result = new ArrayList<Document>(raw.size());
         for (int i = 0; i < raw.size(); i++) {
@@ -56,6 +69,7 @@ public class Chunker {
             result.add(new Document(chunkId, raw.get(i).getText(), meta));
         }
 
+        metrics.chunksParsed(result.size());
         log.debug("Chunked {}: {} chunks", filePath, result.size());
         return result;
     }

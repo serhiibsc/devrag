@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.devrag.agent.internal.CitationHydrator;
 import com.devrag.agent.internal.PreRetrievalClassificationAdvisor;
 import com.devrag.common.QueryRequest;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,7 @@ class RagServiceTest {
                         memoryAdvisor,
                         citationHydrator,
                         JsonMapper.builder().build(),
+                        new SimpleMeterRegistry(),
                         new ClassPathResource("prompts/rag-system.md"),
                         new ClassPathResource("prompts/rag-system-streaming.md"),
                         "claude-sonnet-4-6",

@@ -15,10 +15,10 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Impl #1 of {@link CorpusSource} (ADR-017): the Quarkus AsciiDoc head. Wraps the existing
- * {@code QuarkusDocsCloner → CorpusFilter → AsciiDocLoader} chain behind {@link #load()}, mapping
- * each {@link LoadedDoc} to a {@link RawCorpusDocument} with source-level metadata. The Quarkus
- * corpus is uniformly {@code sensitivity=low}.
+ * Impl #1 of {@link CorpusSource} (ADR-017): the Quarkus AsciiDoc head. Wraps the existing {@code
+ * QuarkusDocsCloner → CorpusFilter → AsciiDocLoader} chain behind {@link #load()}, mapping each
+ * {@link LoadedDoc} to a {@link RawCorpusDocument} with source-level metadata. The Quarkus corpus
+ * is uniformly {@code sensitivity=low}.
  *
  * <p>Fatal failures (clone/filter) abort the load; an individual unparseable file is skipped with a
  * warning, mirroring the prior per-file tolerance.

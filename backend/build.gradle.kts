@@ -43,6 +43,8 @@ dependencies {
     implementation(libs.commons.lang3)
     implementation(libs.commons.collections4)
 
+    implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
+
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation(libs.resilience4j.retry)
     implementation(libs.resilience4j.ratelimiter)
@@ -60,5 +62,6 @@ dependencies {
     testImplementation("org.springframework.modulith:spring-modulith-test")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-qdrant")
+    testImplementation("org.testcontainers:testcontainers-redpanda")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

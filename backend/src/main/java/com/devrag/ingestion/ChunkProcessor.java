@@ -1,6 +1,7 @@
 package com.devrag.ingestion;
 
 import com.devrag.ingestion.embed.EmbeddingService;
+import com.devrag.ingestion.internal.IngestMetrics;
 import com.devrag.ingestion.write.VectorStoreWriter;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
@@ -19,10 +20,13 @@ public class ChunkProcessor {
 
     private final EmbeddingService embeddingService;
     private final VectorStoreWriter writer;
+    private final IngestMetrics metrics;
 
-    public ChunkProcessor(EmbeddingService embeddingService, VectorStoreWriter writer) {
+    public ChunkProcessor(
+            EmbeddingService embeddingService, VectorStoreWriter writer, IngestMetrics metrics) {
         this.embeddingService = embeddingService;
         this.writer = writer;
+        this.metrics = metrics;
     }
 
     public void process(Document doc) {
@@ -31,6 +35,9 @@ public class ChunkProcessor {
             return;
         }
         embeddingService.executeWithResilience(() -> writer.write(List.of(doc)));
+        // Shared by sync + consumer triggers: one count per chunk that survived embed + write,
+        // regardless of how it was dispatched.
+        metrics.chunkEmbedded();
         var text = doc.getText();
         log.debug("Processed chunk id={} chars={}", chunkId, text != null ? text.length() : 0);
     }

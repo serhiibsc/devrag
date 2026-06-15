@@ -11,8 +11,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Drives the ingestion pipeline on startup (produce profile). Pulls source documents from a
- * {@link CorpusSource} (pluggable head, ADR-017), then chunks + dispatches. Safety hatch: when
+ * Drives the ingestion pipeline on startup (produce profile). Pulls source documents from a {@link
+ * CorpusSource} (pluggable head, ADR-017), then chunks + dispatches. Safety hatch: when
  * ingest.async=false (default), calls ChunkProcessor directly; when ingest.async=true, publishes to
  * Kafka for ChunkConsumer to drain.
  */

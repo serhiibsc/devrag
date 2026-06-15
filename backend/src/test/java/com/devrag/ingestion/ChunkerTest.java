@@ -3,6 +3,8 @@ package com.devrag.ingestion;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.devrag.ingestion.chunk.Chunker;
+import com.devrag.ingestion.internal.IngestMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -10,7 +12,7 @@ class ChunkerTest {
 
     private static final String REF = "3.36.0";
 
-    private final Chunker chunker = new Chunker();
+    private final Chunker chunker = new Chunker(800, new IngestMetrics(new SimpleMeterRegistry()));
 
     private static RawCorpusDocument doc(
             String filePath, String title, String text, String source) {

@@ -1,5 +1,6 @@
 package com.devrag.agent.internal;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.stream.IntStream;
@@ -27,14 +28,16 @@ class RagConfiguration {
             @Qualifier("innerRetriever") DocumentRetriever inner,
             ExecutorService multihopExecutor,
             RrfFuser fuser,
-            MultihopProperties props) {
+            MultihopProperties props,
+            MeterRegistry meterRegistry) {
         return new MultiQueryDocumentRetriever(
                 inner,
                 multihopExecutor,
                 props.rrfK(),
                 props.postFusionCap(),
                 props.perSubTopK(),
-                fuser);
+                fuser,
+                meterRegistry);
     }
 
     /**

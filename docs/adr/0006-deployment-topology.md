@@ -36,17 +36,17 @@ this topology.
   TTL expires). The earlier "lost by design" policy described the in-memory / `local` default
   only — that is still true on `local`, and no longer true on `cloud`. (ADR-004 / ADR-015's
   no-persistence note now applies to the `local` profile only.)
-- **Managed Redis: GCP Memorystore (Basic tier).** ~$0.049/GB-hr, 1 GB minimum ≈ ~$36/mo if left
-  running, billed per-second. **Cost control:** provision on Day 11, delete after the Loom
-  (~$5 for a few days). This is a Day-11 deploy task — Day 8 only verifies the repository against
-  TestContainers-Redis (ADR-016 D8.5).
-- **Networking: Serverless VPC Access connector (or Direct VPC egress).** Memorystore lives on a
-  private VPC with no public IP, so `devrag-api` reaches it only via a Serverless VPC Access
-  connector or Direct VPC egress. This adds a networking component to the two-service topology
-  (intended GCP-networking learning).
+- **Managed Redis: Redis Cloud free tier.** GCP Memorystore was the original plan but **cannot host
+  `RedisChatMemoryRepository`** — that repo needs RedisJSON + RediSearch, and Memorystore's `FT.*`
+  supports HASH + VECTOR only (no JSON indexing); see ADR-016's post-acceptance finding. Redis Cloud
+  free tier provides RedisJSON + RediSearch at no cost. **No per-hour Memorystore cost, nothing to
+  tear down after the Loom.**
+- **Networking: public TLS endpoint — no VPC connector.** Redis Cloud is reached over its public
+  `rediss://` endpoint (TLS + auth), so the Serverless VPC Access connector is **dropped** as a
+  topology component. One fewer deploy step and failure surface.
 - **Scope otherwise unchanged.** Still two Cloud Run services (`devrag-api`, `devrag-ui`),
-  Secret Manager for credentials, env-driven CORS. Redis connection details (host/port/TTL) are
-  injected via env / Secret Manager like every other credential (invariant 4).
+  Secret Manager for credentials, env-driven CORS. The Redis connection is injected as
+  `REDIS_URL` (a `rediss://` URL) via Secret Manager like every other credential (invariant 4).
 
 **Cross-reference:** ADR-016 (durable chat memory) for the application-side wiring; ADR-004 /
 ADR-015 for the original ephemeral policy this amendment reverses (for `cloud` only).

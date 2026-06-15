@@ -1,7 +1,10 @@
 package com.devrag.ingestion.kafka;
 
+import com.devrag.ingestion.internal.IngestMetrics;
 import com.devrag.ingestion.internal.MdcConsumerRecordInterceptor;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,13 +33,23 @@ class KafkaConfig {
     }
 
     @Bean
-    DefaultErrorHandler chunkErrorHandler(KafkaTemplate<String, ?> kafkaTemplate) {
+    DefaultErrorHandler chunkErrorHandler(
+            KafkaTemplate<String, ?> kafkaTemplate, IngestMetrics metrics) {
         // After 3 attempts (2 retries) with 2 s delay, publish to DLT
         // Default naming is {topic}-dlt (hyphen); override to use dot convention
         var recoverer =
                 new DeadLetterPublishingRecoverer(
                         kafkaTemplate,
-                        (r, e) -> new TopicPartition(r.topic() + ".dlt", r.partition()));
+                        (r, e) -> new TopicPartition(r.topic() + ".dlt", r.partition())) {
+                    // Both the 2-arg and 3-arg accept() funnel here, so this counts every DLT
+                    // route.
+                    @Override
+                    public void accept(
+                            ConsumerRecord<?, ?> rec, Consumer<?, ?> consumer, Exception ex) {
+                        metrics.dltRecord();
+                        super.accept(rec, consumer, ex);
+                    }
+                };
         return new DefaultErrorHandler(recoverer, new FixedBackOff(2_000L, 2L));
     }
 

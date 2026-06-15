@@ -59,10 +59,13 @@ class RedisChatMemoryRepositoryTest {
                     var conv = "roundtrip-1";
                     repo.saveAll(
                             conv,
-                            List.of(new UserMessage("what is quarkus?"), new AssistantMessage("a framework")));
+                            List.of(
+                                    new UserMessage("what is quarkus?"),
+                                    new AssistantMessage("a framework")));
 
                     var stored = repo.findByConversationId(conv);
-                    assertThat(stored).extracting(Message::getText)
+                    assertThat(stored)
+                            .extracting(Message::getText)
                             .containsExactly("what is quarkus?", "a framework");
 
                     // findConversationIds queries the RediSearch index — allow for indexing lag.
@@ -95,7 +98,8 @@ class RedisChatMemoryRepositoryTest {
                                     new AssistantMessage("m6")));
 
                     // Window keeps the most recent 4; oldest two evicted (count cap).
-                    assertThat(memory.get(conv)).extracting(Message::getText)
+                    assertThat(memory.get(conv))
+                            .extracting(Message::getText)
                             .containsExactly("m3", "m4", "m5", "m6");
                 });
     }

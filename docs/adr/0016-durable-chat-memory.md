@@ -49,6 +49,24 @@ pins `spring-ai = 2.0.0-M8` (`gradle/libs.versions.toml`), so this starter rides
 > prefix is still `spring.ai.chat.memory.repository.redis` (incl. `time-to-live`). Adjust if
 > renamed; do not assume continuity across the GA boundary.
 
+**GA resolution (verified at 2.0.0 GA — supersedes the flag above).** Two corrections, confirmed by
+decompiling the GA autoconfigure sources:
+
+- **Property prefix is `spring.ai.chat.memory.redis.*`, NOT `…repository.redis.*`.** The `repository`
+  token is in the *artifact id*, not the config prefix (verified against
+  `RedisChatMemoryProperties.java:34`). TTL key = `spring.ai.chat.memory.redis.time-to-live` (a
+  `Duration`); other keys: `host` / `port` / `index-name` / `key-prefix` / `initialize-schema` /
+  `max-conversation-ids` / `max-messages-per-conversation`.
+- **Connection caveat — Memorystore must be provisioned with no AUTH and no in-transit TLS.** The
+  autoconfig builds `new JedisPooled(host, port)` from the AI prefix only — there is **no** password
+  / username / TLS property — so cloud Redis must be reached over the private Serverless VPC
+  connector with auth and in-transit encryption **off**. If AUTH/TLS is ever required, supply a custom
+  `@ConditionalOnMissingBean JedisPooled` bean (the autoconfig's `JedisPooled` is
+  `@ConditionalOnMissingBean`, so it yields). Consequence for tests: `@ServiceConnection` does **not**
+  wire this repo (it feeds `spring.data.redis.*`, which the autoconfig ignores) — the D8.5 test injects
+  host/port via the AI prefix against a `redis/redis-stack-server` image (needed for the RediSearch
+  `FT.*` index).
+
 ### D8.4 — Tracking / admin surface over the repository
 A small read/delete operator surface over the `ChatMemoryRepository`:
 - **list** conversation ids (`ChatMemoryRepository.findConversationIds()`),
@@ -100,3 +118,51 @@ instance.
   multi-user exposure.
 - **GA-bump risk is bounded but real** — the artifact/property drift watch (D8.3) is the one
   thing to re-verify when Spring AI 2.0 GA lands.
+
+## Post-acceptance finding (pre-Day-11)
+
+Two issues surfaced while verifying the cloud path before Day 11; both are now resolved.
+
+- **GCP Memorystore cannot host `RedisChatMemoryRepository`.** The repo stores messages as RedisJSON
+  documents and queries them with RediSearch; Memorystore's `FT.CREATE` supports **`ON HASH` +
+  `VECTOR` only** — no JSON indexing, and TAG/NUMERIC only alongside a vector (verified against the
+  GCP `FT.CREATE` docs). So the original D8.2/D8.3 plan (Memorystore Basic) would have failed at
+  index/query time. **Cloud Redis = Redis Cloud free tier**, which ships RedisJSON + RediSearch at no
+  cost. This supersedes ADR-006's "Managed Redis: Memorystore" bullet.
+
+- **The repo never activated via auto-config — on cloud either.** `RedisChatMemoryAutoConfiguration`
+  declares its repository bean `@ConditionalOnMissingBean(ChatMemory, ChatMemoryRepository, …)`. Our
+  `ChatMemory` bean (D7.7) always exists, so the autoconfig **silently backed off** and the framework
+  default `InMemoryChatMemoryRepository` won — meaning durable memory had never actually run, and
+  would have lost history on scale-to-zero (the exact thing it was meant to prevent). It went
+  unnoticed because the cloud profile was never booted before now. **Fix:** the autoconfig stays
+  excluded; on `cloud` we **construct `RedisChatMemoryRepository` explicitly**
+  (`ChatMemoryConfiguration`) from the `spring.data.redis.*` connection (the same source as the
+  actuator Redis health indicator — one source of truth). The interface-seam `ChatMemory` and the
+  advisor wiring (order `-50`, D7.7) are **unchanged**.
+
+- **TTL preserved.** The D8.1 time cap survives manual construction — `RedisChatMemoryRepository`'s
+  builder exposes `timeToLive(Duration)`, wired from `app.chat.memory.ttl` (default 24h). Dual
+  eviction (count window + TTL) still holds.
+
+- **Networking: no VPC connector.** Redis Cloud is reached over its public `rediss://` endpoint
+  (TLS + auth), injected as `REDIS_URL` (→ `spring.data.redis.url`) via Secret Manager. The
+  Serverless VPC Access connector (ADR-006 Day 7→8) is dropped.
+
+- **Verified (cloud profile against a local `redis-stack` container):** context starts;
+  `RedisChatMemoryAutoConfiguration` is in *Exclusions* and the generic `ChatMemoryAutoConfiguration`
+  beans back off to ours; a two-turn `/api/query/stream` round-trip on one `X-Session-Id` persisted
+  to Redis (`FT._LIST` → `chat-memory-idx`; `chat-memory:<id>:*` message keys) and the follow-up
+  recalled the first turn.
+
+**Day-11 gate (TLS residual).** The full chain was verified against the local
+plaintext redis-stack; the `rediss://` TLS + auth handshake is the one path never
+exercised. Both clients reading `spring.data.redis.url` — the Jedis chat-memory
+`RedisClient` and Boot's Lettuce health-indicator factory — are validated by a single
+cloud-profile boot against the live endpoint. Before any Cloud Run deploy:
+(1) provision Redis Cloud free tier; (2) set `REDIS_URL`'s scheme to match the DB's TLS
+setting — TLS is opt-in on Essentials, so `rediss://` if enabled, `redis://` + auth if
+not; (3) boot the `cloud` profile locally against it and confirm no `SSLHandshakeException`
+(Redis Cloud presents a public-CA cert; the default JVM truststore should validate with no
+custom `SSLSocketFactory` — if it ever doesn't, that's a `JedisClientConfig` trust-store
+change, not a redesign). A TLS bug then costs a 3-second boot, not a deploy rollback.

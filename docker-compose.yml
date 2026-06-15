@@ -75,7 +75,24 @@ services:
       - |
         ollama pull all-minilm
 
+  # Local Redis for parity with the cloud Memorystore. `redis-stack-server` (not vanilla redis) so it
+  # also speaks RediSearch FT.* — the commands RedisChatMemoryRepository needs if the `local` profile
+  # is ever flipped to durable memory (same image as RedisChatMemoryRepositoryTest). At minimum it
+  # backs the spring-data-redis health indicator on localhost:6379 so /actuator/health is honest.
+  redis:
+    image: redis/redis-stack-server:latest
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   qdrant_data:
   ollama_data:
   redpanda_data:
+  redis_data:

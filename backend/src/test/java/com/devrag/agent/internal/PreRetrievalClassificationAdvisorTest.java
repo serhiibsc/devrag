@@ -44,16 +44,20 @@ class PreRetrievalClassificationAdvisorTest {
 
     private PreRetrievalClassificationAdvisor advisor(
             boolean routerEnabled, boolean multihopEnabled) {
-        // Only the `enabled` flag matters to the advisor; the other knobs feed the retriever.
+        // Only the `enabled` flag matters here; the other knobs feed the retriever. Decision logic
+        // now lives in PreRetrievalPlanner (Step 3a); the advisor delegates to it — this test stays
+        // the behavior-preservation guard over the advisor's observable before()/after() output.
         MultihopProperties props = new MultihopProperties(multihopEnabled, 5, 10, 60, 4);
-        return new PreRetrievalClassificationAdvisor(
-                classifier,
-                decomposer,
-                sameThread,
-                props,
-                routerEnabled,
-                BROAD_TOP_K,
-                SPECIFIC_TOP_K);
+        PreRetrievalPlanner planner =
+                new PreRetrievalPlanner(
+                        classifier,
+                        decomposer,
+                        sameThread,
+                        props,
+                        routerEnabled,
+                        BROAD_TOP_K,
+                        SPECIFIC_TOP_K);
+        return new PreRetrievalClassificationAdvisor(planner);
     }
 
     private static ChatClientRequest requestWith(String query, Map<String, Object> context) {

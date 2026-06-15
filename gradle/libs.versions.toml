@@ -1,8 +1,8 @@
 [versions]
 java                  = "25"
 gradle-wrapper        = "9.5.1"
-spring-boot           = "4.0.6"
-spring-ai             = "2.0.0-M8"
+spring-boot           = "4.1.0"
+spring-ai             = "2.0.0"
 spring-modulith       = "2.0.0"
 
 qdrant-client         = "1.17.0"
@@ -10,7 +10,7 @@ asciidoctorj          = "3.0.1"
 logstash-encoder      = "8.0"
 
 springdoc-openapi     = "3.0.3"
-mcp-sdk               = "2.0.0-M3"
+mcp-sdk               = "2.0.0"
 
 # tooling
 checkstyle            = "13.4.2"
@@ -28,9 +28,7 @@ resilience4j          = "2.4.0"
 [libraries]
 spring-boot-bom           = { module = "org.springframework.boot:spring-boot-dependencies",            version.ref = "spring-boot" }
 spring-ai-bom             = { module = "org.springframework.ai:spring-ai-bom",                        version.ref = "spring-ai" }
-# Pinned defensively; spring-ai BOM 2.0.0-M7 may not manage this artifact in its
-# dependency-management section. Safe to drop version.ref if BOM resolves it in a future release.
-spring-ai-rag             = { module = "org.springframework.ai:spring-ai-rag",                        version.ref = "spring-ai" }
+spring-ai-rag             = { module = "org.springframework.ai:spring-ai-rag" }
 spring-modulith-bom       = { module = "org.springframework.modulith:spring-modulith-bom",             version.ref = "spring-modulith" }
 
 qdrant-client             = { module = "io.qdrant:client",                                             version.ref = "qdrant-client" }
