@@ -1,9 +1,11 @@
 package com.devrag.api.mcp;
 
+import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
@@ -12,21 +14,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Registers the {@code search_docs} tool on the starter's auto-configured {@link McpSyncServer}
- * using the bare {@code io.modelcontextprotocol:mcp} SDK (ADR-005, ADR-012 D12.3).
+ * using the bare {@code io.modelcontextprotocol:mcp} SDK.
  *
- * <p>This class demonstrates manually what {@code spring-ai-starter-mcp-server}'s {@code @McpTool}
- * discovery does for {@link AnswerQuestionMcpTool}: JSON-schema definition, argument
- * deserialization, request-context ({@code _meta}) access, {@link CallToolResult} assembly, and
- * registration/lifecycle — one server, two registration styles. See DESIGN.md §4.
- *
- * <p>Per ADR-012 D12.4 the return shape is asymmetric: {@code search_docs} emits a JSON array for
- * programmatic (Day-6 multi-hop) consumers, whereas {@code answer_question} emits Markdown.
+ * <p>{@code search_docs} emits a JSON array for programmatic consumers, whereas {@code
+ * answer_question} emits Markdown.
  */
 @Slf4j
 @Configuration
@@ -51,7 +47,6 @@ class BareMcpToolRegistrar {
     private static final String FIELD_SCORE = "score";
     private static final String FIELD_CHUNK_ID = "chunk_id";
 
-    // JSON Schema structural keywords
     private static final String SCHEMA_KEY_TYPE = "type";
     private static final String SCHEMA_KEY_PROPERTIES = "properties";
     private static final String SCHEMA_KEY_DESCRIPTION = "description";
@@ -64,43 +59,31 @@ class BareMcpToolRegistrar {
     private static final String SNIPPET_TRUNCATED_SUFFIX = "… (truncated)";
     private static final String EMPTY = "";
 
-    private static final int DEFAULT_TOP_K = 5;
-    private static final int SNIPPET_MAX = 200;
-
     private final McpSyncServer mcpSyncServer;
     private final RetrievalService retrievalService;
     private final JsonMapper jsonMapper;
-    private final double similarityThreshold;
+    private final RagRetrievalProperties props;
 
     BareMcpToolRegistrar(
             McpSyncServer mcpSyncServer,
             RetrievalService retrievalService,
             JsonMapper jsonMapper,
-            @Value("${app.rag.similarity-threshold:0.5}") double similarityThreshold) {
+            RagRetrievalProperties props) {
         this.mcpSyncServer = mcpSyncServer;
         this.retrievalService = retrievalService;
         this.jsonMapper = jsonMapper;
-        this.similarityThreshold = similarityThreshold;
+        this.props = props;
     }
 
-    /**
-     * Builds the tool spec by hand and adds it to the already-built server. {@code mcpSyncServer}
-     * is a constructor dependency, so the starter has fully assembled it (with {@code
-     * answer_question} already registered) before this runs; {@code addTool} contributes the second
-     * tool and fires a tools/list-changed notification.
-     */
     @PostConstruct
     void registerSearchDocs() {
-        // topK is intentionally NOT a tool argument (Day-4 deferral, see PLAN.md Day 5 DoD): the
-        // retriever uses a fixed depth today, so exposing topK would be a lying parameter.
-        Tool tool = Tool.builder(TOOL_NAME, inputSchema()).description(TOOL_DESCRIPTION).build();
+        var tool = Tool.builder(TOOL_NAME, inputSchema()).description(TOOL_DESCRIPTION).build();
+        var toolSpec = SyncToolSpecification.builder().tool(tool).callHandler(this::handle).build();
+        mcpSyncServer.addTool(toolSpec);
 
-        mcpSyncServer.addTool(
-                SyncToolSpecification.builder().tool(tool).callHandler(this::handle).build());
         log.info("Registered bare-SDK MCP tool '{}'", TOOL_NAME);
     }
 
-    /** JSON Schema for inputs: {@code {query: string (required)}}. */
     private static Map<String, Object> inputSchema() {
         return Map.of(
                 SCHEMA_KEY_TYPE,
@@ -117,9 +100,7 @@ class BareMcpToolRegistrar {
                 List.of(ARG_QUERY));
     }
 
-    private CallToolResult handle(
-            io.modelcontextprotocol.server.McpSyncServerExchange exchange,
-            CallToolRequest request) {
+    private CallToolResult handle(McpSyncServerExchange exchange, CallToolRequest request) {
         return McpCorrelation.withCorrelationId(
                 request.meta(),
                 correlationId -> {
@@ -131,41 +112,44 @@ class BareMcpToolRegistrar {
                                 .build();
                     }
 
-                    List<RetrievedChunk> chunks =
+                    var chunks =
                             retrievalService.retrieve(
-                                    queryArg.toString(), DEFAULT_TOP_K, similarityThreshold);
+                                    queryArg.toString(), props.topK(), props.similarityThreshold());
+
                     log.debug(
                             "search_docs correlationId={} results={}",
                             correlationId,
                             chunks.size());
+
                     return CallToolResult.builder().addTextContent(toJson(chunks)).build();
                 });
     }
 
     private String toJson(List<RetrievedChunk> chunks) {
-        List<Map<String, Object>> results =
-                chunks.stream().map(BareMcpToolRegistrar::toResult).toList();
-        return jsonMapper.writeValueAsString(results); // Jackson 3: JacksonException is unchecked
+        int snippetMax = props.snippetMaxChars();
+        var results = chunks.stream().map(chunk -> toResult(chunk, snippetMax)).toList();
+        return jsonMapper.writeValueAsString(results);
     }
 
-    /** Maps a chunk to the ordered JSON object documented in the tool description. */
-    private static Map<String, Object> toResult(RetrievedChunk chunk) {
-        Map<String, Object> meta = chunk.metadata();
-        Map<String, Object> result = new LinkedHashMap<>();
+    private static Map<String, Object> toResult(RetrievedChunk chunk, int snippetMax) {
+        var meta = chunk.metadata();
+        var result = new LinkedHashMap<String, Object>();
+
         result.put(FIELD_TITLE, meta.getOrDefault(FIELD_TITLE, DEFAULT_TITLE));
-        result.put(FIELD_SNIPPET, snippet(chunk.text()));
+        result.put(FIELD_SNIPPET, snippet(chunk.text(), snippetMax));
         result.put(FIELD_URL, meta.getOrDefault(META_SOURCE, EMPTY));
         result.put(FIELD_SCORE, chunk.score());
         result.put(FIELD_CHUNK_ID, chunk.id());
+
         return result;
     }
 
-    private static String snippet(String text) {
+    private static String snippet(String text, int snippetMax) {
         if (text == null) {
             return EMPTY;
         }
-        return text.length() <= SNIPPET_MAX
+        return text.length() <= snippetMax
                 ? text
-                : text.substring(0, SNIPPET_MAX) + SNIPPET_TRUNCATED_SUFFIX;
+                : text.substring(0, snippetMax) + SNIPPET_TRUNCATED_SUFFIX;
     }
 }

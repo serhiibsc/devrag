@@ -5,26 +5,27 @@ spring:
     ollama:
       base-url: http://localhost:11434
       embedding:
-        # all-minilm (sentence-transformers/all-MiniLM-L6-v2, 384d) is officially in Ollama's
-        # library; the previous `bge-small-en-v1.5` is HF-only and hangs `ollama pull`.
-        # Same dim, so the existing `devrag_bge_384` collection still works.
-        model: all-minilm
+        # bge-m3 (1024d, 8192-token context, multilingual) — a large retrieval-quality upgrade over
+        # the previous all-minilm (384d, ~256-token cap). Local Ollama, so embedding stays free and
+        # data never leaves the machine. Requires `ollama pull bge-m3` (see #24 runbook).
+        model: bge-m3
     vectorstore:
       qdrant:
         host: localhost
         port: 6334
-        collection-name: devrag_bge_384
+        # New collection: the dim suffix (1024) is asserted by EmbedDimGuard against the model's
+        # reported dimension at boot. The old devrag_bge_384 collection can be dropped after cutover.
+        collection-name: devrag_bge_m3_1024
         use-tls: false
         initialize-schema: true
   kafka:
     bootstrap-servers: localhost:19092
 
-# all-minilm-L6 caps at ~256 tokens and rejects larger embed inputs (Ollama → HTTP 400, and one
-# oversized chunk skips the whole doc). The splitter counts in tiktoken but the model tokenizes in
-# WordPiece, which splits more aggressively on code/config — so the tiktoken budget must sit well
-# under 256. 128 should give a fully clean run (0 skipped); raise later only if 0-skipped holds.
+# bge-m3's 8192-token window lets us use far larger, more coherent chunks than all-minilm's ~256 cap
+# allowed (which forced chunk-size: 128). 512 tiktoken tokens sits comfortably under 8192 even with
+# WordPiece/tiktoken counting drift — raise toward 800 later only if a re-ingest stays 0-skipped.
 ingest:
-  chunk-size: 128
+  chunk-size: 512
 
 logging:
   level:

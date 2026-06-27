@@ -5,8 +5,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
-import com.devrag.agent.internal.CitationHydrator;
-import com.devrag.agent.internal.PreRetrievalClassificationAdvisor;
+import com.devrag.agent.internal.answer.LlmAnswerParser;
+import com.devrag.agent.internal.answer.RagMetrics;
+import com.devrag.agent.internal.answer.RagPromptBuilder;
+import com.devrag.agent.internal.answer.SseAnswerStreamer;
+import com.devrag.agent.internal.citation.CitationHydrator;
+import com.devrag.agent.internal.routing.PreRetrievalClassificationAdvisor;
 import com.devrag.common.QueryRequest;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
@@ -44,21 +48,27 @@ class RagServiceTest {
     @Mock PreRetrievalClassificationAdvisor classificationAdvisor;
     @Mock MessageChatMemoryAdvisor memoryAdvisor;
 
-    CitationHydrator citationHydrator = new CitationHydrator();
+    CitationHydrator citationHydrator =
+            new CitationHydrator(new RagRetrievalProperties(5, 0.5, 200));
     RagService ragService;
 
     @BeforeEach
     void setUp() {
-        ragService =
-                new RagService(
-                        ragAdvisor,
-                        classificationAdvisor,
-                        memoryAdvisor,
+        var promptBuilder = new RagPromptBuilder(ragAdvisor, classificationAdvisor, memoryAdvisor);
+        var sseStreamer =
+                new SseAnswerStreamer(
+                        promptBuilder,
                         citationHydrator,
                         JsonMapper.builder().build(),
-                        new SimpleMeterRegistry(),
+                        new ClassPathResource("prompts/rag-system-streaming.md"));
+        ragService =
+                new RagService(
+                        promptBuilder,
+                        new LlmAnswerParser(),
+                        new RagMetrics(new SimpleMeterRegistry()),
+                        citationHydrator,
+                        sseStreamer,
                         new ClassPathResource("prompts/rag-system.md"),
-                        new ClassPathResource("prompts/rag-system-streaming.md"),
                         "claude-sonnet-4-6",
                         "3.36.0");
     }

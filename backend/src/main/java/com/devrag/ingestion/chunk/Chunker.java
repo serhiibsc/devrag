@@ -19,6 +19,18 @@ import org.springframework.stereotype.Component;
 @Profile({"produce", "consume"})
 public class Chunker {
 
+    /**
+     * Upper bound for {@code ingest.chunk-size}: the largest known embedding window (OpenAI 8191).
+     */
+    private static final int MAX_EMBED_WINDOW = 8192;
+
+    /**
+     * Metadata key holding a content fingerprint of the chunk text (#8). The point id stays stable
+     * ({@code filePath:chunkIndex}), so a re-ingest UPSERTS onto the same point (no orphan); the
+     * fingerprint lets the writer detect an edited chunk and refresh it instead of skipping it.
+     */
+    public static final String CONTENT_HASH_KEY = "content_hash";
+
     private final TokenTextSplitter splitter;
     private final IngestMetrics metrics;
 
@@ -27,8 +39,22 @@ public class Chunker {
      * (8191-token window), but all-minilm-L6 caps at ~256 tokens and rejects larger inputs (Ollama
      * returns HTTP 400 → the whole doc is skipped). The {@code local}/Ollama profile overrides this
      * to ~220. Same calibration class as {@code app.rag.similarity-threshold} (CLAUDE.md §12).
+     *
+     * <p>Fail-fast guard (mirrors {@code EmbedDimGuard}): a chunk size outside {@code [1,
+     * MAX_EMBED_WINDOW]} cannot fit any embedding window, so boot fails loudly rather than silently
+     * producing oversized chunks the model rejects.
      */
     public Chunker(@Value("${ingest.chunk-size:800}") int chunkSize, IngestMetrics metrics) {
+        if (chunkSize < 1 || chunkSize > MAX_EMBED_WINDOW) {
+            throw new IllegalStateException(
+                    "ingest.chunk-size="
+                            + chunkSize
+                            + " is outside [1, "
+                            + MAX_EMBED_WINDOW
+                            + "] — it must fit the embedding model's token window (OpenAI 8191,"
+                            + " all-minilm ~256)");
+        }
+        log.info("Chunker chunk-size={} tokens", chunkSize);
         this.metrics = metrics;
         this.splitter =
                 TokenTextSplitter.builder()
@@ -63,10 +89,17 @@ public class Chunker {
         var result = new ArrayList<Document>(raw.size());
         for (int i = 0; i < raw.size(); i++) {
             var chunkId = deterministicUuid(filePath + ":" + i);
+            var text = raw.get(i).getText();
+            if (text == null) {
+                continue; // splitter shouldn't emit null text, but keep the writer's input non-null
+            }
             var meta = new HashMap<String, Object>(raw.get(i).getMetadata());
             meta.put("chunk_id", chunkId);
             meta.put("chunk_index", i);
-            result.add(new Document(chunkId, raw.get(i).getText(), meta));
+            // Content fingerprint (MD5 via the same helper): unchanged text → same hash → skip;
+            // edited text → new hash → re-embed + upsert onto the stable point id (#8).
+            meta.put(CONTENT_HASH_KEY, deterministicUuid(text));
+            result.add(new Document(chunkId, text, meta));
         }
 
         metrics.chunksParsed(result.size());

@@ -1,0 +1,48 @@
+package com.devrag.agent.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+class BoundedVirtualThreadExecutorTest {
+
+    @Test
+    void capsConcurrentlyRunningTasks() throws InterruptedException {
+        int cap = 2;
+        var exec = new BoundedVirtualThreadExecutor(cap);
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger maxObserved = new AtomicInteger();
+        CountDownLatch done = new CountDownLatch(12);
+
+        for (int i = 0; i < 12; i++) {
+            exec.execute(
+                    () -> {
+                        int now = running.incrementAndGet();
+                        maxObserved.accumulateAndGet(now, Math::max);
+                        try {
+                            Thread.sleep(20); // hold the permit so overlap is forced
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            running.decrementAndGet();
+                            done.countDown();
+                        }
+                    });
+        }
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(maxObserved.get()).isLessThanOrEqualTo(cap);
+        exec.shutdown();
+        assertThat(exec.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void rejectsNonPositiveConcurrency() {
+        assertThatThrownBy(() -> new BoundedVirtualThreadExecutor(0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

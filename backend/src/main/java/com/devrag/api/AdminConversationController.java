@@ -58,7 +58,9 @@ class AdminConversationController {
     /** Stable serialization shape — keeps Spring AI message types off the wire. */
     record MsgView(String role, String text) {
         static MsgView from(Message message) {
-            return new MsgView(message.getMessageType().getValue(), message.getText());
+            return new MsgView(
+                    message.getMessageType().getValue(),
+                    java.util.Objects.requireNonNullElse(message.getText(), ""));
         }
     }
 }

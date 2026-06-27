@@ -46,7 +46,8 @@ class QdrantRetrievalService implements RetrievalService {
                                 doc ->
                                         new RetrievedChunk(
                                                 doc.getId(),
-                                                doc.getText(),
+                                                java.util.Objects.requireNonNullElse(
+                                                        doc.getText(), ""),
                                                 Map.copyOf(doc.getMetadata()),
                                                 doc.getScore() != null ? doc.getScore() : 0.0))
                         .toList();

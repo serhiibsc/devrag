@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.devrag.DevRagApplication;
 import com.devrag.agent.RagService;
 import com.devrag.agent.RoutingKeys;
+import com.devrag.agent.internal.routing.PreRetrievalPlanner;
 import com.devrag.common.QueryRequest;
 import com.devrag.common.QueryResponse;
 import com.devrag.eval.AnswerCorrectnessJudge;

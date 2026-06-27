@@ -2,7 +2,11 @@ package com.devrag.ingestion;
 
 import com.devrag.ingestion.chunk.Chunker;
 import com.devrag.ingestion.kafka.ChunkProducer;
+import jakarta.annotation.PreDestroy;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -12,9 +16,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Drives the ingestion pipeline on startup (produce profile). Pulls source documents from a {@link
- * CorpusSource} (pluggable head, ADR-017), then chunks + dispatches. Safety hatch: when
- * ingest.async=false (default), calls ChunkProcessor directly; when ingest.async=true, publishes to
- * Kafka for ChunkConsumer to drain.
+ * CorpusSource} (pluggable head), then chunks + dispatches. Safety hatch: when ingest.async=false
+ * (default), calls ChunkProcessor directly; when ingest.async=true, publishes to Kafka for
+ * ChunkConsumer to drain.
  */
 @Slf4j
 @Component
@@ -26,6 +30,7 @@ public class IngestRunner implements ApplicationRunner {
     private final ChunkProcessor processor;
     private final ChunkProducer producer;
     private final IngestProperties props;
+    private final ExecutorService ingestExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public IngestRunner(
             CorpusSource corpusSource,
@@ -42,7 +47,25 @@ public class IngestRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        Thread.startVirtualThread(this::ingest);
+        ingestExecutor.submit(this::ingest);
+    }
+
+    /**
+     * Graceful shutdown (#3): stop abandoning the ingestion thread on app shutdown. Interrupts
+     * in-flight ingestion — both the corpus load and the dispatch loop honour the interrupt — and
+     * waits up to 10s so a shutdown mid-ingestion drains cleanly instead of leaking a virtual
+     * thread.
+     */
+    @PreDestroy
+    void shutdown() {
+        ingestExecutor.shutdownNow();
+        try {
+            if (!ingestExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("Ingestion did not stop within 10s of shutdown");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void ingest() {
@@ -67,6 +90,10 @@ public class IngestRunner implements ApplicationRunner {
         var errors = new AtomicInteger();
 
         for (var doc : docs) {
+            if (Thread.currentThread().isInterrupted()) {
+                log.warn("Ingestion interrupted — {} chunks dispatched before stop", chunks.get());
+                return;
+            }
             try {
                 var docChunks = chunker.chunk(doc);
                 chunks.addAndGet(docChunks.size());

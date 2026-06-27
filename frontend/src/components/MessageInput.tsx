@@ -26,9 +26,9 @@ export function MessageInput({ disabled, onSend }: Props) {
   }
 
   return (
-    <div className="flex items-end gap-2">
+    <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
       <textarea
-        className="flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+        className="flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] placeholder:text-slate-400 focus:outline-none"
         rows={2}
         placeholder="Ask about Quarkus…"
         value={value}
@@ -38,11 +38,24 @@ export function MessageInput({ disabled, onSend }: Props) {
       />
       <button
         type="button"
-        className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+        aria-label="Send"
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
         disabled={disabled || value.trim().length === 0}
         onClick={submit}
       >
-        Send
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-5 w-5"
+          aria-hidden="true"
+        >
+          <path d="m5 12 7-7 7 7" />
+          <path d="M12 19V5" />
+        </svg>
       </button>
     </div>
   )

@@ -13,6 +13,7 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.ContainerProperties.AckMode;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -35,22 +36,26 @@ class KafkaConfig {
     @Bean
     DefaultErrorHandler chunkErrorHandler(
             KafkaTemplate<String, ?> kafkaTemplate, IngestMetrics metrics) {
-        // After 3 attempts (2 retries) with 2 s delay, publish to DLT
-        // Default naming is {topic}-dlt (hyphen); override to use dot convention
-        var recoverer =
-                new DeadLetterPublishingRecoverer(
-                        kafkaTemplate,
-                        (r, e) -> new TopicPartition(r.topic() + ".dlt", r.partition())) {
-                    // Both the 2-arg and 3-arg accept() funnel here, so this counts every DLT
-                    // route.
-                    @Override
-                    public void accept(
-                            ConsumerRecord<?, ?> rec, Consumer<?, ?> consumer, Exception ex) {
-                        metrics.dltRecord();
-                        super.accept(rec, consumer, ex);
-                    }
-                };
+        var recoverer = destinationResolver(kafkaTemplate, metrics);
+
         return new DefaultErrorHandler(recoverer, new FixedBackOff(2_000L, 2L));
+    }
+
+    // Spring Kafka interop: DeadLetterPublishingRecoverer's accept() declares a @Nullable Consumer
+    // param and its destination resolver returns @Nullable TopicPartition — nullability we can't
+    // change. NullAway can't reconcile the override/lambda, so suppress at this seam.
+    @SuppressWarnings("NullAway")
+    private ConsumerRecordRecoverer destinationResolver(
+            KafkaTemplate<String, ?> kafkaTemplate, IngestMetrics metrics) {
+        return new DeadLetterPublishingRecoverer(
+                kafkaTemplate, (r, e) -> new TopicPartition(r.topic() + ".dlt", r.partition())) {
+            @Override
+            public void accept(ConsumerRecord<?, ?> rec, Consumer<?, ?> consumer, Exception ex) {
+
+                metrics.dltRecord();
+                super.accept(rec, consumer, ex);
+            }
+        };
     }
 
     @Bean

@@ -56,6 +56,7 @@ public class AsciiDocLoader {
         if (html == null) {
             throw new IOException("asciidoctorj returned null for " + filename);
         }
+
         var text = Jsoup.parse(html).text();
 
         log.debug("Loaded {}: {} chars", filename, text.length());

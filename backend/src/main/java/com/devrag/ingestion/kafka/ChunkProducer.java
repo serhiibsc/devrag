@@ -23,7 +23,11 @@ public class ChunkProducer {
     }
 
     public void send(Document doc) {
-        var msg = new ChunkMessage(doc.getId(), doc.getText(), doc.getMetadata());
+        var msg =
+                new ChunkMessage(
+                        doc.getId(),
+                        java.util.Objects.requireNonNullElse(doc.getText(), ""),
+                        doc.getMetadata());
 
         kafka.send(TOPIC, doc.getId(), msg)
                 .whenComplete(

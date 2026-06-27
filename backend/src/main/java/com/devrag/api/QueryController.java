@@ -26,10 +26,6 @@ public class QueryController {
     private final RagService ragService;
     private final ChatClient chatClient;
 
-    /**
-     * Injects the default ({@code @Primary}) ChatClient for the REST path (D7.4). Memory is added
-     * per request by {@code RagService} when a session id is present — not baked into this client.
-     */
     public QueryController(RagService ragService, ChatClient chatClient) {
         this.ragService = ragService;
         this.chatClient = chatClient;
@@ -52,14 +48,9 @@ public class QueryController {
     }
 
     /**
-     * SSE variant of {@link #query} (ADR-015 D7.1/D7.2). Returns a reactive type from the Servlet
-     * stack: spring-webmvc's {@code ReactiveTypeHandler} drives the {@code Flux} over Tomcat async
-     * — no WebFlux runtime, invariant #6 preserved. Delimited streaming: {@code token} events
-     * during generation, then a terminal {@code citations} event (ADR-015 D7.2→c.2).
-     *
-     * <p>MDC ({@code session.id}, {@code streaming}) is owned by {@code CorrelationIdFilter};
-     * reactor threads inherit it via automatic context propagation, so the controller sets nothing
-     * here.
+     * SSE variant of {@link #query}. Returns a reactive type from the Servlet stack:
+     * spring-webmvc's {@code ReactiveTypeHandler} drives the {@code Flux} over Tomcat async — no
+     * WebFlux runtime.
      */
     @PostMapping(
             value = "/query/stream",

@@ -1,5 +1,7 @@
 package com.devrag.agent.internal;
 
+import com.devrag.agent.internal.retrieval.MultiHopRetriever;
+import com.devrag.agent.internal.retrieval.RrfFuser;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -18,19 +20,15 @@ class RagConfiguration {
 
     private static final String DELIMITER = "\n\n---\n\n";
 
-    /**
-     * Multi-hop wrapper is {@code @Primary} so RAA consumes it; it delegates to {@code
-     * innerRetriever}.
-     */
     @Bean
     @Primary
-    DocumentRetriever multiQueryDocumentRetriever(
+    DocumentRetriever multiHopRetriever(
             @Qualifier("innerRetriever") DocumentRetriever inner,
             ExecutorService multihopExecutor,
             RrfFuser fuser,
             MultihopProperties props,
             MeterRegistry meterRegistry) {
-        return new MultiQueryDocumentRetriever(
+        return new MultiHopRetriever(
                 inner,
                 multihopExecutor,
                 props.rrfK(),

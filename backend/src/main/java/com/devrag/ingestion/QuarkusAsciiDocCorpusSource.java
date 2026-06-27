@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Impl #1 of {@link CorpusSource} (ADR-017): the Quarkus AsciiDoc head. Wraps the existing {@code
+ * Impl #1 of {@link CorpusSource}: the Quarkus AsciiDoc head. Wraps the existing {@code
  * QuarkusDocsCloner → CorpusFilter → AsciiDocLoader} chain behind {@link #load()}, mapping each
  * {@link LoadedDoc} to a {@link RawCorpusDocument} with source-level metadata. The Quarkus corpus
  * is uniformly {@code sensitivity=low}.
@@ -85,11 +85,13 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
 
     private RawCorpusDocument toRaw(LoadedDoc doc) {
         var meta = new HashMap<String, Object>();
+
         meta.put("file_path", doc.filePath());
         meta.put("source", doc.sourceUrl());
         meta.put("title", doc.title());
         meta.put("quarkus_ref", props.ref());
         meta.put("sensitivity", "low");
+
         return new RawCorpusDocument(doc.text(), Map.copyOf(meta));
     }
 }

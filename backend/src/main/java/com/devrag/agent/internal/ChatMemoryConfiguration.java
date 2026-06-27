@@ -16,11 +16,10 @@ import org.springframework.context.annotation.Profile;
 import redis.clients.jedis.RedisClient;
 
 /**
- * REST conversation memory (ADR-015 D7.7, ADR-016). The advisor is added per call by {@code
- * RagService} <em>only when an {@code X-Session-Id} is present</em> — not baked into any
- * ChatClient, because {@code MessageChatMemoryAdvisor} requires a non-null {@code CONVERSATION_ID}
- * and would otherwise fail every session-less request. MCP never supplies a session id, so it is
- * always stateless (invariant #1, ADR-012).
+ * REST conversation memory. The advisor is added per call by {@code RagService} <em>only when an
+ * {@code X-Session-Id} is present</em> — not baked into any ChatClient, because {@code
+ * MessageChatMemoryAdvisor} requires a non-null {@code CONVERSATION_ID} and would otherwise fail
+ * every session-less request. MCP never supplies a session id, so it is always stateless.
  *
  * <p>The {@code ChatMemoryRepository} is profile-gated; a single {@code ChatMemory} sits over the
  * interface (the seam), so the advisor stays profile-agnostic. {@code cloud} builds the durable
@@ -29,31 +28,22 @@ import redis.clients.jedis.RedisClient;
  * is {@code @ConditionalOnMissingBean(ChatMemory)}, so our {@code ChatMemory} below would make it
  * back off, leaving the repo unsatisfiable. Constructing it ourselves from the {@code
  * spring.data.redis.*} connection (the same source the actuator Redis health indicator uses) keeps
- * one source of truth. Every non-{@code cloud} profile uses {@code InMemoryChatMemoryRepository}
- * (Cloud Run scale-to-zero loses it by design — ADR-004 Day-7 amendment).
+ * one source of truth. Every non-{@code cloud} profile uses {@code InMemoryChatMemoryRepository}.
  */
 @Configuration
 class ChatMemoryConfiguration {
 
     /**
-     * Memory must run after the Day-5 classifier ({@code order -100}, which resolves {@code topK})
-     * and before RAA ({@code order 0}, which retrieves): the conversation history should expand the
-     * query before retrieval, but the routing decision doesn't depend on memory (ADR-015 D7.7).
-     */
-    private static final int MEMORY_ADVISOR_ORDER = -50;
-
-    /**
      * Jedis {@code RedisClient} for the cloud chat-memory store, built from {@code
      * spring.data.redis.*} ({@link DataRedisProperties}) — the same connection config the actuator
      * Redis health indicator reads, so health and chat memory never diverge. Prefers a full {@code
-     * spring.data.redis.url} (a {@code rediss://user:pass@host:port} URL carries TLS + auth — the
-     * Day-11 Redis Cloud / Secret Manager shape); falls back to discrete host/port (+ optional
-     * auth) for the local redis-stack.
+     * spring.data.redis.url} (a {@code rediss://user:pass@host:port} URL carries TLS + auth); falls
+     * back to discrete host/port (+ optional auth) for the local redis-stack.
      */
     @Bean
     @Profile("cloud")
     RedisClient chatMemoryRedisClient(DataRedisProperties props) {
-        String url = props.getUrl();
+        var url = props.getUrl();
         if (url != null && !url.isBlank()) {
             return RedisClient.create(URI.create(url));
         }
@@ -81,17 +71,26 @@ class ChatMemoryConfiguration {
         return new InMemoryChatMemoryRepository();
     }
 
+    /**
+     * Message-count window (durable) wrapped in a token-budget cap (#6): the window bounds how many
+     * turns persist; {@code TokenBudgetChatMemory} bounds how many TOKENS of that history are
+     * loaded into a prompt, so long turns can't blow the context window / cost ceiling.
+     */
     @Bean
     ChatMemory chatMemory(
-            ChatMemoryRepository repository, @Value("${app.chat.memory.window:20}") int window) {
-        return MessageWindowChatMemory.builder()
-                .chatMemoryRepository(repository)
-                .maxMessages(window)
-                .build();
+            ChatMemoryRepository repository,
+            @Value("${app.chat.memory.window:20}") int window,
+            @Value("${app.chat.memory.max-tokens:6000}") int maxTokens) {
+        var windowed =
+                MessageWindowChatMemory.builder()
+                        .chatMemoryRepository(repository)
+                        .maxMessages(window)
+                        .build();
+        return new TokenBudgetChatMemory(windowed, maxTokens);
     }
 
     @Bean
     MessageChatMemoryAdvisor messageChatMemoryAdvisor(ChatMemory chatMemory) {
-        return MessageChatMemoryAdvisor.builder(chatMemory).order(MEMORY_ADVISOR_ORDER).build();
+        return MessageChatMemoryAdvisor.builder(chatMemory).order(AdvisorOrders.MEMORY).build();
     }
 }

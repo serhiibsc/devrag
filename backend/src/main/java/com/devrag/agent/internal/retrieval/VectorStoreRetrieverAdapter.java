@@ -1,0 +1,63 @@
+package com.devrag.agent.internal.retrieval;
+
+import com.devrag.agent.RagRetrievalProperties;
+import com.devrag.agent.RoutingKeys;
+import com.devrag.retrieval.RetrievalService;
+import java.util.List;
+import java.util.Map;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.rag.Query;
+import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
+import org.springframework.stereotype.Component;
+
+/**
+ * {@link DocumentRetriever} adapter over the retrieval module's {@link RetrievalService}, so
+ * vector-store lookups stay encapsulated there. Reads {@code routing.topK} and the optional {@code
+ * routing.minScore} override from {@code query.context()} at retrieve-time (precedence resolved
+ * upstream by {@code PreRetrievalClassificationAdvisor} / {@code RagService}); this is the single
+ * read-site for both. Each falls back to its configured default when absent.
+ */
+@Component("innerRetriever")
+public class VectorStoreRetrieverAdapter implements DocumentRetriever {
+
+    private final RetrievalService retrievalService;
+    private final int defaultTopK;
+    private final double similarityThreshold;
+
+    public VectorStoreRetrieverAdapter(
+            RetrievalService retrievalService, RagRetrievalProperties props) {
+        this.retrievalService = retrievalService;
+        this.defaultTopK = props.topK();
+        this.similarityThreshold = props.similarityThreshold();
+    }
+
+    @Override
+    public List<Document> retrieve(Query query) {
+        int topK = resolveTopK(query.context(), defaultTopK);
+        double minScore = resolveMinScore(query.context(), similarityThreshold);
+
+        return retrievalService.retrieve(query.text(), topK, minScore).stream()
+                .map(
+                        chunk ->
+                                Document.builder()
+                                        .id(chunk.id())
+                                        .text(chunk.text())
+                                        .metadata(chunk.metadata())
+                                        .score(chunk.score())
+                                        .build())
+                .toList();
+    }
+
+    private static int resolveTopK(Map<String, Object> context, int fallback) {
+        Object raw = context.get(RoutingKeys.CTX_TOP_K);
+        return raw instanceof Integer i ? i : fallback;
+    }
+
+    /**
+     * Per-request {@code routing.minScore} override, clamped to {@code [0,1]}; else the default.
+     */
+    private static double resolveMinScore(Map<String, Object> context, double fallback) {
+        Object raw = context.get(RoutingKeys.CTX_MIN_SCORE);
+        return raw instanceof Number n ? Math.clamp(n.doubleValue(), 0.0, 1.0) : fallback;
+    }
+}

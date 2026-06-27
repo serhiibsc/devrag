@@ -52,7 +52,7 @@ public class QuarkusDocsCloner {
                         "--sparse",
                         REPO_URL,
                         workDir.toString()),
-                workDir.getParent());
+                java.util.Objects.requireNonNull(workDir.getParent()));
 
         run(List.of("git", "sparse-checkout", "set", DOCS_SPARSE_PATH), workDir);
 

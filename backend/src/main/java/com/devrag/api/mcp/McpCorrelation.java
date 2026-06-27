@@ -25,8 +25,8 @@ final class McpCorrelation {
     /**
      * Resolves the correlation ID from {@code _meta}, binds it to MDC for the duration of {@code
      * body}, then restores the previous value (an HTTP-transport id set by {@code
-     * CorrelationIdFilter}, or nothing in stdio mode). The resolved id is passed to {@code body}
-     * for logging.
+     * RequestMdcFilter}, or nothing in stdio mode). The resolved id is passed to {@code body} for
+     * logging.
      */
     static <T> T withCorrelationId(@Nullable Map<String, Object> meta, Function<String, T> body) {
         String correlationId = fromMeta(meta);

@@ -11,7 +11,7 @@ import org.springframework.validation.annotation.Validated;
  */
 @Validated
 @ConfigurationProperties("app.rag.multihop")
-record MultihopProperties(
+public record MultihopProperties(
         @DefaultValue("true") boolean enabled,
         @DefaultValue("5") @Min(1) int perSubTopK,
         @DefaultValue("10") @Min(1) int postFusionCap,

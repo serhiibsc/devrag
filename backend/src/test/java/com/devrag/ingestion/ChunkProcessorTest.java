@@ -9,7 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.devrag.ingestion.embed.EmbeddingService;
+import com.devrag.ingestion.embed.ResilientEmbeddingWriter;
 import com.devrag.ingestion.internal.IngestMetrics;
 import com.devrag.ingestion.write.VectorStoreWriter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -23,13 +23,14 @@ class ChunkProcessorTest {
 
     private final MeterRegistry registry = new SimpleMeterRegistry();
     private final IngestMetrics metrics = new IngestMetrics(registry);
-    private final EmbeddingService embeddingService = mock(EmbeddingService.class);
+    private final ResilientEmbeddingWriter embeddingWriter = mock(ResilientEmbeddingWriter.class);
     private final VectorStore vectorStore = mock(VectorStore.class);
     private final VectorStoreWriter writer = new VectorStoreWriter(vectorStore, metrics);
-    private final ChunkProcessor processor = new ChunkProcessor(embeddingService, writer, metrics);
+    private final ChunkProcessor processor = new ChunkProcessor(embeddingWriter, writer, metrics);
 
     private static Document doc() {
-        return new Document("id-1", "some chunk text", Map.of("file_path", "a.adoc"));
+        return new Document(
+                "id-1", "some chunk text", Map.of("file_path", "a.adoc", "content_hash", "hash-1"));
     }
 
     private double count(String name) {
@@ -38,13 +39,13 @@ class ChunkProcessorTest {
 
     @Test
     void countsEmbedWriteAndEmbeddedOnce_whenNewChunk() {
-        when(embeddingService.exists("id-1")).thenReturn(false);
+        when(embeddingWriter.isUpToDate("id-1", "hash-1")).thenReturn(false);
         doAnswer(
                         inv -> {
                             ((Runnable) inv.getArgument(0)).run();
                             return null;
                         })
-                .when(embeddingService)
+                .when(embeddingWriter)
                 .executeWithResilience(any());
 
         processor.process(doc());
@@ -56,8 +57,8 @@ class ChunkProcessorTest {
     }
 
     @Test
-    void countsNothing_whenChunkAlreadyExists() {
-        when(embeddingService.exists("id-1")).thenReturn(true);
+    void countsNothing_whenChunkUpToDate() {
+        when(embeddingWriter.isUpToDate("id-1", "hash-1")).thenReturn(true);
 
         processor.process(doc());
 

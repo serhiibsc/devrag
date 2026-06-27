@@ -14,11 +14,11 @@ import org.springframework.context.annotation.Primary;
  *   <li>default ({@code @Primary}) — the REST-path client {@code QueryController} passes into
  *       {@link com.devrag.agent.RagService#answer}. No advisors are baked in: {@code RagService}
  *       composes the chain per call (classification → memory → RAA). The memory advisor is added
- *       per request <em>only when an {@code X-Session-Id} is present</em> (ADR-015 D7.7) — baking
- *       it in here would make every session-less request fail (the advisor requires a non-null
- *       {@code CONVERSATION_ID}).
- *   <li>{@code mcpStateless} — for MCP tools, which must be pure functions of their arguments
- *       (invariants #1/#16, ADR-012). MCP never supplies a session id, so no memory ever applies.
+ *       per request <em>only when an {@code X-Session-Id} is present</em> — baking it in here would
+ *       make every session-less request fail (the advisor requires a non-null {@code
+ *       CONVERSATION_ID}).
+ *   <li>{@code mcpStateless} — for MCP tools, which must be pure functions of their arguments. MCP
+ *       never supplies a session id, so no memory ever applies.
  *   <li>{@code classifier} — Haiku for the router + decomposer; cheap so it doesn't contend with
  *       the main Sonnet answer model.
  * </ul>
@@ -36,12 +36,16 @@ class ChatClientConfiguration {
 
     @Bean
     ChatClient mcpStateless(ChatClient.Builder builder) {
+        // Intentionally identical to defaultChatClient: a SEPARATE bean purely to give MCP tools a
+        // contractually-distinct injection point. McpToolArchitectureTest (ArchUnit) fails the
+        // build
+        // if any com.devrag.api.mcp constructor injects a ChatClient without
+        // @Qualifier("mcpStateless"). Do not merge the two beans.
         return builder.build();
     }
 
     @Bean
     ChatClient classifier(ChatClient.Builder builder) {
-        // M8: defaultOptions takes a ChatOptions.Builder (consumed late), not a built ChatOptions.
         return builder.defaultOptions(AnthropicChatOptions.builder().model(CLASSIFIER_MODEL))
                 .build();
     }

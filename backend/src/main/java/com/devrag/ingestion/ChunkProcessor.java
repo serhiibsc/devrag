@@ -1,6 +1,7 @@
 package com.devrag.ingestion;
 
-import com.devrag.ingestion.embed.EmbeddingService;
+import com.devrag.ingestion.chunk.Chunker;
+import com.devrag.ingestion.embed.ResilientEmbeddingWriter;
 import com.devrag.ingestion.internal.IngestMetrics;
 import com.devrag.ingestion.write.VectorStoreWriter;
 import java.util.List;
@@ -18,23 +19,26 @@ import org.springframework.stereotype.Component;
 @Profile({"produce", "consume"})
 public class ChunkProcessor {
 
-    private final EmbeddingService embeddingService;
+    private final ResilientEmbeddingWriter embeddingWriter;
     private final VectorStoreWriter writer;
     private final IngestMetrics metrics;
 
     public ChunkProcessor(
-            EmbeddingService embeddingService, VectorStoreWriter writer, IngestMetrics metrics) {
-        this.embeddingService = embeddingService;
+            ResilientEmbeddingWriter embeddingWriter,
+            VectorStoreWriter writer,
+            IngestMetrics metrics) {
+        this.embeddingWriter = embeddingWriter;
         this.writer = writer;
         this.metrics = metrics;
     }
 
     public void process(Document doc) {
         var chunkId = doc.getId();
-        if (embeddingService.exists(chunkId)) {
+        var contentHash = (String) doc.getMetadata().get(Chunker.CONTENT_HASH_KEY);
+        if (embeddingWriter.isUpToDate(chunkId, contentHash)) {
             return;
         }
-        embeddingService.executeWithResilience(() -> writer.write(List.of(doc)));
+        embeddingWriter.executeWithResilience(() -> writer.write(List.of(doc)));
         // Shared by sync + consumer triggers: one count per chunk that survived embed + write,
         // regardless of how it was dispatched.
         metrics.chunkEmbedded();
