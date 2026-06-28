@@ -1,0 +1,71 @@
+name: Deploy to Cloud Run
+
+# Builds the backend image on GitHub's amd64 runner (no arm64 issue, no Cloud Build),
+# pushes to Artifact Registry, and deploys image-only so existing secrets/env/CORS are retained.
+# Auth is keyless via Workload Identity Federation — no service-account JSON key in the repo.
+# Set repo Variables WIF_PROVIDER and DEPLOYER_SA (printed by deploy/setup-gcp-cicd.sh).
+
+# Manual-only here: this deploys to the author's GCP project and needs repo Variables plus
+# Workload Identity Federation that exist only in the development repo. Kept as a reference
+# implementation of keyless CI/CD; it never runs in this repository.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write          # required for Workload Identity Federation
+
+env:
+  PROJECT_ID: devrag-500811
+  REGION: europe-west1
+  AR_HOST: europe-west1-docker.pkg.dev
+  REPO: devrag
+
+jobs:
+  deploy-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Build the jar OUTSIDE Docker with a warm Gradle dependency + build cache, instead of
+      # re-running Gradle from scratch inside the image. The runtime Dockerfile just COPYs this jar.
+      - name: Build backend bootJar (cached)
+        run: ./gradlew :backend:bootJar --no-daemon
+        env:
+          ANTHROPIC_API_KEY: placeholder
+          OPENAI_API_KEY: placeholder
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.AR_HOST }} --quiet
+
+      - name: Build & push API image (amd64, prebuilt jar)
+        run: |
+          IMG="${AR_HOST}/${PROJECT_ID}/${REPO}/devrag-api:${GITHUB_SHA::12}"
+          docker build -f backend/Dockerfile -t "$IMG" .
+          docker push "$IMG"
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+
+      - name: Deploy to Cloud Run (image + assert CORS; other config retained)
+        run: |
+          gcloud run deploy devrag-api \
+            --image="$IMG" \
+            --region="${REGION}" \
+            --update-env-vars=CORS_ALLOWED_ORIGIN=https://devrag-ui-nc3qcvjf2a-ew.a.run.app \
+            --quiet

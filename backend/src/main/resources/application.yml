@@ -89,3 +89,12 @@ app:
     # Single browser origin allowed to call /api/** (ADR-015 D7.8). Default = Vite dev server;
     # cloud injects CORS_ALLOWED_ORIGIN via the deploy workflow.
     allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+  security:
+    public-api:
+      # Cost protection on the public, unauthenticated answer surface (ADR-017): bound worst-case
+      # LLM spend without closing the demo. Per-IP rate limit (in-memory, all profiles) + global
+      # daily quota (Redis-shared on cloud, per-process off it) — both return HTTP 429. Disable the
+      # whole interceptor with enabled=false.
+      enabled: true
+      per-ip-per-minute: 20
+      daily-max: 1000

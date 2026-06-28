@@ -1,0 +1,21 @@
+# Cloud Build: build the backend image on GCP (amd64) and push to Artifact Registry.
+# MANUAL FALLBACK ONLY — the normal path is the GitHub Actions WIF pipeline
+# (.github/workflows/deploy.yml), which builds amd64 on its runner. The runtime Dockerfile COPYs a
+# prebuilt bootJar, so for this path build the jar first and ensure it reaches the upload (build/ is
+# gitignored, so add a .gcloudignore that re-includes backend/build/libs):
+#   ./gradlew :backend:bootJar
+#   gcloud builds submit --config deploy/cloudbuild.yaml .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - backend/Dockerfile
+      - -t
+      - europe-west1-docker.pkg.dev/$PROJECT_ID/devrag/devrag-api:v1
+      - .
+images:
+  - europe-west1-docker.pkg.dev/$PROJECT_ID/devrag/devrag-api:v1
+timeout: 600s           # runtime-only image: COPY jar + CDS training run (no Gradle in Docker)
+options:
+  logging: CLOUD_LOGGING_ONLY   # required when the build runs as the default Compute SA

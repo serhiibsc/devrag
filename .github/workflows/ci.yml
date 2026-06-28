@@ -30,6 +30,8 @@ jobs:
           OPENAI_API_KEY: placeholder
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
-      - name: Build Docker image (backend)
+      # `gradle build` above already produced the bootJar (cached); the runtime Dockerfile just
+      # COPYs it (no Gradle inside Docker), so this step is now a fast smoke of the image build.
+      - name: Build Docker image (backend, prebuilt jar)
         if: github.ref == 'refs/heads/main'
         run: docker build -f backend/Dockerfile -t devrag-api:${{ github.sha }} .

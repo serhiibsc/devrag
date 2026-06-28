@@ -39,6 +39,17 @@ yarn-error.log*
 # Secrets — never commit
 .env
 
+# Personal / local working files — never push (not for private or public repo)
+cls.txt
+logs.txt
+LOOM.md
+DEPLOY_DRILL.md
+DEVRAG_LEARNING_CONTEXT.md
+FINAL_DAY.md
+DO_NOT_TOUCH_DAY_14.md
+DEVRAG_ANKI_DECK.md
+mcp-devrag.sh
+
 # OS
 .DS_Store
 Thumbs.db

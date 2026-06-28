@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,10 +46,13 @@ public class SseAnswerStreamer {
 
     private static final String CITATION_LINE_MISSING_WARNING = "citation-line-missing";
 
-    /** Delimiter the streaming prompt emits before the citation indices line. */
-    private static final String CITED_DELIMITER = "\nCITED:";
-
-    private static final Pattern CITED_PATTERN = Pattern.compile("\\nCITED:\\s*\\[(.*?)\\]");
+    /**
+     * Matches the trailing {@code CITED: [..]} line tolerant of a missing leading newline — Sonnet
+     * doesn't always honour the prompt's "on a new line", and a {@code \n}-anchored pattern then
+     * both leaks the line as prose and fails to parse it (no citations). {@code [^\]]*} captures
+     * the indices up to the closing bracket; an empty {@code CITED: []} is valid (no sources).
+     */
+    private static final Pattern CITED_PATTERN = Pattern.compile("CITED:\\s*\\[([^\\]]*)\\]");
 
     private final RagPromptBuilder promptBuilder;
     private final CitationHydrator citationHydrator;
@@ -72,9 +74,8 @@ public class SseAnswerStreamer {
     }
 
     public Flux<ServerSentEvent<String>> stream(QueryRequest request, ChatClient client) {
-        StringBuilder buffer = new StringBuilder();
+        CitedLineFilter filter = new CitedLineFilter();
         AtomicReference<List<Document>> documents = new AtomicReference<>(List.of());
-        AtomicBoolean citedReached = new AtomicBoolean(false);
 
         Flux<ServerSentEvent<String>> tokens =
                 promptBuilder.build(request, client, streamingSystemPrompt).stream()
@@ -84,24 +85,28 @@ public class SseAnswerStreamer {
                         .filter(delta -> !delta.isEmpty())
                         .<ServerSentEvent<String>>handle(
                                 (delta, sink) -> {
-                                    buffer.append(delta);
-                                    if (citedReached.get()) {
-                                        return; // past the delimiter: collect only, never emit
-                                    }
-                                    if (buffer.indexOf(CITED_DELIMITER) >= 0) {
-                                        citedReached.set(true); // this delta opened the CITED line
-                                    } else {
-                                        sink.next(sse("token", delta));
+                                    String prose = filter.accept(delta);
+                                    if (!prose.isEmpty()) {
+                                        sink.next(sse("token", prose));
                                     }
                                 });
 
         Flux<ServerSentEvent<String>> citations =
                 Flux.defer(
-                        () ->
-                                citationEvents(
-                                        buffer.toString(),
-                                        java.util.Objects.requireNonNullElse(
-                                                documents.get(), List.<Document>of())));
+                        () -> {
+                            // No CITED line ever arrived → the held-back tail is real prose, flush
+                            // it.
+                            String flushed = filter.flush();
+                            Flux<ServerSentEvent<String>> pre =
+                                    flushed.isEmpty()
+                                            ? Flux.empty()
+                                            : Flux.just(sse("token", flushed));
+                            return pre.concatWith(
+                                    citationEvents(
+                                            filter.fullText(),
+                                            java.util.Objects.requireNonNullElse(
+                                                    documents.get(), List.<Document>of())));
+                        });
 
         return tokens.concatWith(citations).onErrorResume(this::errorEvent);
     }

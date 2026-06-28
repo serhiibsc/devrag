@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.devrag.agent.ConversationService;
 import com.devrag.agent.RagService;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -30,6 +31,7 @@ class CorsConfigTest {
 
     @MockitoBean RagService ragService;
     @MockitoBean ChatClient chatClient;
+    @MockitoBean ConversationService conversationService;
 
     @Test
     void preflight_fromAllowedOrigin_succeeds() throws Exception {

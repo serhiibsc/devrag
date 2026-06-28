@@ -21,6 +21,13 @@ public class Mdc {
     /** HTTP header carrying the REST chat session ID. */
     public static final String SESSION_ID_HEADER = "X-Session-Id";
 
+    /**
+     * HTTP header carrying the browser's conversation-scoping id (localStorage-minted). Scopes the
+     * sidebar surface ({@code /api/conversations}) and tags chat turns so a conversation can be
+     * listed/reopened. Guessable client id, not auth (ADR-017).
+     */
+    public static final String BROWSER_ID_HEADER = "X-Browser-Id";
+
     /** MDC key flagging the SSE streaming endpoint ({@code "true"}); absent → false (ADR-015). */
     public static final String STREAMING = "streaming";
 }

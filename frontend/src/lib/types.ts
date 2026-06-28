@@ -22,6 +22,21 @@ export interface QueryRequest {
   topK?: number
 }
 
+// One row in the sidebar conversation list (GET /api/conversations). title is null for ~1s after
+// the first message until the backend generates it asynchronously (Haiku).
+export interface ConversationSummary {
+  id: string
+  title: string | null
+  updatedAt: number
+}
+
+// One stored message replayed when reopening a conversation (GET /api/conversations/{id}).
+// Citations are live-only, so reopened assistant messages carry text only.
+export interface ConversationMessage {
+  role: string
+  text: string
+}
+
 // Parsed SSE frames from the streaming endpoint (ADR-015 D7.2 → c.2).
 export type SseEvent =
   | { type: 'token'; text: string }

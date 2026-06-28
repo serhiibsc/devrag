@@ -9,6 +9,7 @@ import type { Citation, QueryRequest, SseEvent } from './types'
 export async function streamQuery(
   req: QueryRequest,
   sessionId: string,
+  browserId: string,
   onEvent: (event: SseEvent) => void,
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/query/stream`, {
@@ -16,6 +17,7 @@ export async function streamQuery(
     headers: {
       'Content-Type': 'application/json',
       'X-Session-Id': sessionId,
+      'X-Browser-Id': browserId,
     },
     body: JSON.stringify(req),
   })

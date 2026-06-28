@@ -7,6 +7,21 @@ springBoot {
     mainClass.set("com.devrag.DevRagApplication")
 }
 
+// JRuby's LoadService cannot resolve the bundled `asciidoctor` gem (or its own stdlib) from 
+// Spring Boot's nested BOOT-INF/lib/*.jar — a gem file
+// inside a jar-in-a-jar is not a path JRuby can open. `requiresUnpack` marks these jars so the Boot
+// launcher extracts them to a temp dir at startup, giving JRuby real files on disk (single-level
+// jar URLs it can read). Only the produce/consume ingestion profiles instantiate asciidoctorj
+// (AsciiDocLoader is @Profile({"produce","consume"})), so the serving image never pays this cost.
+tasks.bootJar {
+    requiresUnpack("**/asciidoctorj-*.jar", "**/jruby-base-*.jar", "**/jruby-stdlib-*.jar")
+}
+
+// Ship only the executable bootJar. Disabling the plain library jar keeps build/libs to a single
+// artifact, so the runtime image's `COPY backend/build/libs/*.jar` resolves unambiguously after a
+// full `gradle build` (which otherwise emits both bootJar and the plain jar).
+tasks.named("jar") { enabled = false }
+
 dependencies {
     implementation(platform(libs.spring.ai.bom))
     implementation(platform(libs.spring.modulith.bom))

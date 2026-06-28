@@ -7,7 +7,7 @@ spring-modulith       = "2.0.0"
 
 qdrant-client         = "1.17.0"
 asciidoctorj          = "3.0.1"
-logstash-encoder      = "8.0"
+logstash-encoder      = "8.1"
 
 springdoc-openapi     = "3.0.3"
 mcp-sdk               = "2.0.0"
@@ -25,7 +25,11 @@ commons-collections4  = "4.5.0"
 jsoup                 = "1.22.1"
 resilience4j          = "2.4.0"
 
-# null-safety enforcement (NullAway via Error Prone) — JDK 25
+# null-safety enforcement (NullAway via Error Prone) — JDK 25.
+# Pinned as a MATCHED PAIR: NullAway 0.12.7 references com.google.errorprone.predicates.type.
+# DescendantOf, which Error Prone 2.50.0 removed (NoClassDefFoundError at compile) — so the two
+# "latest" versions are mutually incompatible. Kept on the known-good 2.42.0 / 0.12.6 pair until a
+# jointly-compatible release lands. (logstash-encoder 8.1 bumped independently — unrelated.)
 errorprone            = "2.42.0"
 nullaway              = "0.12.6"
 errorprone-plugin     = "4.1.0"

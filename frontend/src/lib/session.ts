@@ -1,15 +1,20 @@
-const SESSION_KEY = 'devrag.sessionId'
+const CURRENT_KEY = 'devrag.currentConversationId'
 
 /**
- * One conversation id per browser tab (sessionStorage, not localStorage): "tab = conversation"
- * is the right lifetime for the backend's MessageChatMemoryAdvisor (ADR-015 D7.7). Closing the
- * tab resets the conversation.
+ * The CURRENT conversation id (== the chat session id; one UUID per conversation). Persisted in
+ * localStorage (not sessionStorage) so a reload resumes the same conversation across tabs. The
+ * conversation LIST is not stored here — the backend is the source of truth (GET /api/conversations).
  */
-export function getSessionId(): string {
-  let id = sessionStorage.getItem(SESSION_KEY)
-  if (!id) {
-    id = crypto.randomUUID()
-    sessionStorage.setItem(SESSION_KEY, id)
-  }
-  return id
+export function getCurrentConversationId(): string | null {
+  return localStorage.getItem(CURRENT_KEY)
+}
+
+/** Persist the active conversation id (call on send, switch, and "New chat"). */
+export function setCurrentConversationId(id: string): void {
+  localStorage.setItem(CURRENT_KEY, id)
+}
+
+/** Mint a fresh conversation id (so the backend memory window starts clean). Does not persist it. */
+export function newConversationId(): string {
+  return crypto.randomUUID()
 }
