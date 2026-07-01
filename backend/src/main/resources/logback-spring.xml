@@ -13,15 +13,32 @@
         </root>
     </springProfile>
 
-    <!-- Local/dev non-stdio (e.g. local, local+mcp-http): human-readable console on stdout. -->
+    <!-- Local/dev non-stdio (e.g. local, local+mcp-http): human-readable console on stdout,
+         plus a rolling file so long runs (ingest, eval) outlive the terminal scrollback. The file
+         path follows Spring Boot's logging.file.name (LOG_FILE) when set, else logs/devrag.log. -->
     <springProfile name="!cloud &amp; !mcp-stdio">
+        <property name="DEVRAG_PATTERN"
+                  value="%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [corr=%X{correlationId:-} sess=%X{session.id:-} stream=%X{streaming:-false} src=%X{routing.source:-} label=%X{routing.label:-} topK=%X{routing.topK:-} mh=%X{multihop.subQueryCount:-0}] - %msg%n"/>
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
-                <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [corr=%X{correlationId:-} sess=%X{session.id:-} stream=%X{streaming:-false} src=%X{routing.source:-} label=%X{routing.label:-} topK=%X{routing.topK:-} mh=%X{multihop.subQueryCount:-0}] - %msg%n</pattern>
+                <pattern>${DEVRAG_PATTERN}</pattern>
             </encoder>
+        </appender>
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_FILE:-logs/devrag.log}</file>
+            <encoder>
+                <pattern>${DEVRAG_PATTERN}</pattern>
+            </encoder>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_FILE:-logs/devrag.log}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+                <maxFileSize>50MB</maxFileSize>
+                <maxHistory>14</maxHistory>
+                <totalSizeCap>500MB</totalSizeCap>
+            </rollingPolicy>
         </appender>
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="FILE"/>
         </root>
     </springProfile>
 

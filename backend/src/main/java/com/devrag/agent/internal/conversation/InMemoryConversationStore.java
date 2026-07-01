@@ -1,10 +1,12 @@
 package com.devrag.agent.internal.conversation;
 
 import com.devrag.agent.ConversationSummary;
+import com.devrag.common.Citation;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -22,6 +24,8 @@ class InMemoryConversationStore implements ConversationStore {
             String browserId, @Nullable String title, long createdAt, long updatedAt) {}
 
     private final Map<String, Entry> byConversation = new ConcurrentHashMap<>();
+    private final Map<String, List<List<Citation>>> citationsByConversation =
+            new ConcurrentHashMap<>();
 
     @Override
     public boolean upsert(String browserId, String conversationId) {
@@ -77,6 +81,20 @@ class InMemoryConversationStore implements ConversationStore {
             return false;
         }
         byConversation.remove(conversationId);
+        citationsByConversation.remove(conversationId);
         return true;
+    }
+
+    @Override
+    public void appendCitations(String conversationId, List<Citation> citations) {
+        citationsByConversation
+                .computeIfAbsent(conversationId, id -> new CopyOnWriteArrayList<>())
+                .add(List.copyOf(citations));
+    }
+
+    @Override
+    public List<List<Citation>> citations(String conversationId) {
+        List<List<Citation>> turns = citationsByConversation.get(conversationId);
+        return turns == null ? List.of() : List.copyOf(turns);
     }
 }

@@ -1,0 +1,248 @@
+# DevRAG Shakespeare eval golden set (ADR-017 §C). Hand-labeled question → (play, FTLN) pairs.
+#
+# Schema (top-level list):
+#   - question:      natural-language question put to every arm
+#     play:          the play (Folger TEI <title>) — REQUIRED; FTLNs restart at 1 in each play,
+#                    so an FTLN is only unique within a play.
+#     goldenFtln:    the speech-head Folger Through Line Number whose <sp> answers the question
+#                    (the value stamped as ftln_start at ingest, and what a grounded RAG answer cites).
+#     expectedQuote: a verbatim span from that speech (drives exact-quote fidelity).
+#
+# FTLNs verified against the committed Folger TEI under data/folger (FtlnIndex). Matching is
+# normalization-tolerant (case / curly punctuation / whitespace), so straight apostrophes are fine.
+# Skewed to famous, verifiable-exact lines — the axis where RAG provably beats a model from memory.
+
+# --- Hamlet ---
+- question: "In Hamlet, what does Hamlet bitterly say about his mother's hasty remarriage, beginning 'Frailty'?"
+  play: "Hamlet"
+  goldenFtln: 323
+  character: "HAMLET"
+  expectedQuote: "Frailty, thy name is woman"
+
+- question: "In Hamlet, what does Queen Gertrude remark while watching the play-within-the-play, often quoted about overacting?"
+  play: "Hamlet"
+  goldenFtln: 2155
+  character: "QUEEN GERTRUDE"
+  expectedQuote: "The lady doth protest too much"
+
+- question: "In Hamlet, what does Marcellus observe is wrong with the state of Denmark?"
+  play: "Hamlet"
+  goldenFtln: 716
+  character: "MARCELLUS"
+  expectedQuote: "Something is rotten in the state of Denmark"
+
+- question: "In Hamlet, what is Polonius's famous parting advice to Laertes about being honest with oneself?"
+  play: "Hamlet"
+  goldenFtln: 531
+  character: "POLONIUS"
+  expectedQuote: "to thine own self be true"
+
+- question: "In Hamlet, what does Polonius advise Laertes about lending and borrowing money?"
+  play: "Hamlet"
+  goldenFtln: 531
+  character: "POLONIUS"
+  expectedQuote: "Neither a borrower nor a lender be"
+
+- question: "In Hamlet, what does Polonius declare about brevity?"
+  play: "Hamlet"
+  goldenFtln: 1156
+  character: "POLONIUS"
+  expectedQuote: "Brevity is the soul of wit"
+
+- question: "In Hamlet, what does Hamlet repeatedly tell Ophelia to do?"
+  play: "Hamlet"
+  goldenFtln: 1829
+  character: "HAMLET"
+  expectedQuote: "Get thee to a nunnery"
+
+- question: "In Hamlet, what are Hamlet's dying words to Horatio?"
+  play: "Hamlet"
+  goldenFtln: 4107
+  character: "HAMLET"
+  expectedQuote: "The rest is silence"
+
+- question: "In Hamlet, what does Polonius observe aside about Hamlet's apparent madness having method?"
+  play: "Hamlet"
+  goldenFtln: 1287
+  character: "POLONIUS"
+  expectedQuote: "Though this be madness, yet there is"
+
+- question: "In Hamlet, how does Hamlet describe humankind, beginning 'What a piece of work'?"
+  play: "Hamlet"
+  goldenFtln: 1380
+  character: "HAMLET"
+  expectedQuote: "What a piece of work is a man"
+
+- question: "In Hamlet, what is the opening line of Hamlet's most famous soliloquy on existence?"
+  play: "Hamlet"
+  goldenFtln: 1762
+  character: "HAMLET"
+  expectedQuote: "To be or not to be"
+
+- question: "In Hamlet, what phrase does Hamlet use for death in the 'To be or not to be' soliloquy?"
+  play: "Hamlet"
+  goldenFtln: 1762
+  character: "HAMLET"
+  expectedQuote: "The undiscovered country"
+
+# --- Macbeth ---
+- question: "In Macbeth, what does Macbeth hallucinate before him as he goes to murder Duncan?"
+  play: "Macbeth"
+  goldenFtln: 594
+  character: "MACBETH"
+  expectedQuote: "Is this a dagger which I see before me"
+
+- question: "In Macbeth, what does Lady Macbeth cry while sleepwalking and trying to wash imagined blood away?"
+  play: "Macbeth"
+  goldenFtln: 2072
+  character: "LADY MACBETH"
+  expectedQuote: "Out, damned spot"
+
+- question: "In Macbeth, what do the witches chant around the cauldron?"
+  play: "Macbeth"
+  goldenFtln: 1488
+  character: "WITCHES.1"
+  expectedQuote: "Double, double toil and trouble"
+
+- question: "In Macbeth, what does Macbeth call life when he learns of his wife's death?"
+  play: "Macbeth"
+  goldenFtln: 2279
+  character: "MACBETH"
+  expectedQuote: "a walking shadow"
+
+- question: "In Macbeth, what paradox do the witches chant in the opening scene?"
+  play: "Macbeth"
+  goldenFtln: 12
+  character: "WITCHES.1"
+  expectedQuote: "Fair is foul, and foul is fair"
+
+- question: "In Macbeth, what is the witches' opening question in the very first scene?"
+  play: "Macbeth"
+  goldenFtln: 1
+  character: "WITCHES.1"
+  expectedQuote: "When shall we three meet again"
+
+- question: "In Macbeth, what does Lady Macbeth say to dismiss regret, beginning 'What's done'?"
+  play: "Macbeth"
+  goldenFtln: 1120
+  character: "LADY MACBETH"
+  expectedQuote: "What's done is done"
+
+- question: "In Macbeth, what does Lady Macbeth urge Macbeth to do to his courage?"
+  play: "Macbeth"
+  goldenFtln: 525
+  character: "LADY MACBETH"
+  expectedQuote: "screw your courage to the sticking place"
+
+# --- Romeo and Juliet ---
+- question: "In Romeo and Juliet, what does Romeo say on first seeing Juliet at her window?"
+  play: "Romeo and Juliet"
+  goldenFtln: 824
+  character: "ROMEO"
+  expectedQuote: "what light through yonder window breaks"
+
+- question: "In Romeo and Juliet, what does Juliet ask from her balcony, beginning 'O Romeo'?"
+  play: "Romeo and Juliet"
+  goldenFtln: 859
+  character: "JULIET"
+  expectedQuote: "wherefore art thou Romeo"
+
+- question: "In Romeo and Juliet, what does Juliet muse about names, beginning 'That which we call a rose'?"
+  play: "Romeo and Juliet"
+  goldenFtln: 864
+  character: "JULIET"
+  expectedQuote: "That which we call a rose"
+
+- question: "In Romeo and Juliet, what does the dying Mercutio curse upon both families?"
+  play: "Romeo and Juliet"
+  goldenFtln: 1578
+  character: "MERCUTIO"
+  expectedQuote: "A plague o' both your houses"
+
+- question: "In Romeo and Juliet, how does Friar Laurence warn about violent delights?"
+  play: "Romeo and Juliet"
+  goldenFtln: 1440
+  character: "FRIAR LAWRENCE"
+  expectedQuote: "These violent delights have violent ends"
+
+- question: "In Romeo and Juliet, how does the Prologue describe the two young lovers?"
+  play: "Romeo and Juliet"
+  goldenFtln: 1
+  character: "CHORUS"
+  expectedQuote: "star-crossed lovers"
+
+# --- Othello ---
+- question: "In Othello, what does Iago say that reveals his deceptive nature, beginning 'I am not'?"
+  play: "Othello"
+  goldenFtln: 44
+  character: "IAGO"
+  expectedQuote: "I am not what I am"
+
+- question: "In Othello, what does Iago famously call jealousy?"
+  play: "Othello"
+  goldenFtln: 1798
+  character: "IAGO"
+  expectedQuote: "the green-eyed monster"
+
+- question: "In Othello, how does Othello explain why Desdemona fell in love with him?"
+  play: "Othello"
+  goldenFtln: 478
+  character: "OTHELLO"
+  expectedQuote: "she loved me for the dangers I had passed"
+
+- question: "In Othello, how does Othello describe the way he loved in his final speech?"
+  play: "Othello"
+  goldenFtln: 3643
+  character: "OTHELLO"
+  expectedQuote: "loved not wisely, but too well"
+
+- question: "In Othello, what does Cassio lament losing three times over after the drunken brawl?"
+  play: "Othello"
+  goldenFtln: 1403
+  character: "CASSIO"
+  expectedQuote: "Reputation, reputation, reputation"
+
+# --- A Midsummer Night's Dream ---
+- question: "In A Midsummer Night's Dream, what does Lysander observe about the path of true love?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 134
+  character: "LYSANDER"
+  expectedQuote: "The course of true love never did run smooth"
+
+- question: "In A Midsummer Night's Dream, what does Puck exclaim about human foolishness?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 1123
+  character: "ROBIN GOODFELLOW"
+  expectedQuote: "Lord, what fools these mortals be"
+
+- question: "In A Midsummer Night's Dream, what does Helena say about Hermia being small but fierce?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 1351
+  character: "HELENA"
+  expectedQuote: "Though she be but little"
+
+- question: "In A Midsummer Night's Dream, how does Theseus group the lunatic, the lover, and the poet?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 1780
+  character: "THESEUS"
+  expectedQuote: "The lunatic, the lover, and the poet"
+
+# --- The Merchant of Venice ---
+- question: "In The Merchant of Venice, what does Portia (as Balthazar) say about the nature of mercy?"
+  play: "The Merchant of Venice"
+  goldenFtln: 2099
+  character: "PORTIA"
+  expectedQuote: "The quality of mercy is not strained"
+
+- question: "In The Merchant of Venice, what does the Prince of Morocco read about gold and appearances?"
+  play: "The Merchant of Venice"
+  goldenFtln: 1041
+  character: "MOROCCO"
+  expectedQuote: "All that glisters is not gold"
+
+# --- The Taming of the Shrew ---
+- question: "In The Taming of the Shrew, what does Petruchio ask of Kate at the play's end?"
+  play: "The Taming of the Shrew"
+  goldenFtln: 2516
+  character: "PETRUCHIO"
+  expectedQuote: "Kiss me, Kate"

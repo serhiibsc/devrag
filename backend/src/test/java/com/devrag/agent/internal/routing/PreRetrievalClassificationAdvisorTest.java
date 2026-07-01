@@ -7,10 +7,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.MultihopProperties;
 import com.devrag.agent.internal.routing.RoutingDecision.Label;
+import com.devrag.common.CorpusIds;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -39,6 +41,7 @@ class PreRetrievalClassificationAdvisorTest {
 
     private final QueryClassifier classifier = mock(QueryClassifier.class);
     private final QueryDecomposer decomposer = mock(QueryDecomposer.class);
+    private final CorpusRouter corpusRouter = mock(CorpusRouter.class);
     private final AdvisorChain chain = mock(AdvisorChain.class);
     // Same-thread executor: supplyAsync runs the supplier inline.
     private final ExecutorService sameThread = new SameThreadExecutorService();
@@ -53,11 +56,13 @@ class PreRetrievalClassificationAdvisorTest {
                 new PreRetrievalPlanner(
                         classifier,
                         decomposer,
+                        corpusRouter,
                         sameThread,
                         props,
                         routerEnabled,
                         BROAD_TOP_K,
-                        SPECIFIC_TOP_K);
+                        SPECIFIC_TOP_K,
+                        true);
         return new PreRetrievalClassificationAdvisor(planner);
     }
 
@@ -190,6 +195,38 @@ class PreRetrievalClassificationAdvisorTest {
         assertThat(out.context())
                 .containsEntry(MultihopKeys.CTX_ENABLED, false)
                 .containsEntry(MultihopKeys.CTX_SUB_QUERY_COUNT, 1);
+    }
+
+    // --- Corpus routing (ADR-017 "auto" mode): only fires on the "auto" sentinel ---
+
+    @Test
+    void autoCorpus_invokesRouterAndWritesResolvedCorpus() {
+        when(corpusRouter.route(anyString())).thenReturn(CorpusIds.DRAMA);
+
+        ChatClientRequest out =
+                advisor(false, false)
+                        .before(
+                                requestWith(
+                                        "what does Hamlet say about death?",
+                                        Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.AUTO)),
+                                chain);
+
+        verify(corpusRouter).route("what does Hamlet say about death?");
+        assertThat(out.context()).containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA);
+    }
+
+    @Test
+    void pinnedCorpus_skipsRouterAndKeepsSelection() {
+        ChatClientRequest out =
+                advisor(false, false)
+                        .before(
+                                requestWith(
+                                        "How do I configure a datasource?",
+                                        Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)),
+                                chain);
+
+        verify(corpusRouter, never()).route(anyString());
+        assertThat(out.context()).containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA);
     }
 
     // --- Fail-safe branches ---

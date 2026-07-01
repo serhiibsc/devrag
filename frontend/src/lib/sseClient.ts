@@ -80,6 +80,8 @@ function parseFrame(frame: string): SseEvent | null {
       return { type: 'token', text: data }
     case 'citations':
       return { type: 'citations', citations: safeParseCitations(data) }
+    case 'interpreted':
+      return { type: 'interpreted', query: data.trim() }
     case 'warning':
       return { type: 'warning', message: data.trim() }
     case 'error':

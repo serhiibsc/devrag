@@ -1,6 +1,8 @@
 package com.devrag.api.mcp;
 
 import com.devrag.agent.RagRetrievalProperties;
+import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
@@ -31,14 +33,17 @@ class BareMcpToolRegistrar {
     private static final String TOOL_NAME = "search_docs";
     private static final String TOOL_DESCRIPTION =
             """
-        Search the Quarkus documentation and return the top matching
-        chunks as a JSON array of {title, snippet, url, score, chunk_id}.
+        Search a DevRAG corpus (Quarkus docs or Shakespeare drama) and return the
+        top matching chunks as a JSON array of {title, snippet, url, score, chunk_id}.
         Intended for programmatic/multi-hop use; for a synthesized
         natural-language answer use answer_question.""";
 
     private static final String ARG_QUERY = "query";
     private static final String ARG_QUERY_DESCRIPTION =
-            "Natural-language search query over the Quarkus documentation.";
+            "Natural-language search query over the selected corpus.";
+    private static final String ARG_CORPUS = "corpus";
+    private static final String ARG_CORPUS_DESCRIPTION =
+            "Optional. Corpus to search: 'quarkus' (default) or 'drama' (Shakespeare).";
     private static final String ERROR_QUERY_REQUIRED = "'query' is required";
 
     private static final String FIELD_TITLE = "title";
@@ -95,7 +100,13 @@ class BareMcpToolRegistrar {
                                 SCHEMA_KEY_TYPE,
                                 SCHEMA_TYPE_STRING,
                                 SCHEMA_KEY_DESCRIPTION,
-                                ARG_QUERY_DESCRIPTION)),
+                                ARG_QUERY_DESCRIPTION),
+                        ARG_CORPUS,
+                        Map.of(
+                                SCHEMA_KEY_TYPE,
+                                SCHEMA_TYPE_STRING,
+                                SCHEMA_KEY_DESCRIPTION,
+                                ARG_CORPUS_DESCRIPTION)),
                 SCHEMA_KEY_REQUIRED,
                 List.of(ARG_QUERY));
     }
@@ -112,13 +123,24 @@ class BareMcpToolRegistrar {
                                 .build();
                     }
 
+                    Object corpusArg = request.arguments().get(ARG_CORPUS);
+                    String corpus =
+                            corpusArg == null || corpusArg.toString().isBlank()
+                                    ? CorpusIds.DEFAULT
+                                    : corpusArg.toString();
+
                     var chunks =
                             retrievalService.retrieve(
-                                    queryArg.toString(), props.topK(), props.similarityThreshold());
+                                    queryArg.toString(),
+                                    props.topK(),
+                                    props.similarityThreshold(),
+                                    corpus,
+                                    FilterSpec.none());
 
                     log.debug(
-                            "search_docs correlationId={} results={}",
+                            "search_docs correlationId={} corpus={} results={}",
                             correlationId,
+                            corpus,
                             chunks.size());
 
                     return CallToolResult.builder().addTextContent(toJson(chunks)).build();

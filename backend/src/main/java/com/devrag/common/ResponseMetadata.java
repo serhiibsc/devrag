@@ -17,4 +17,9 @@ public record ResponseMetadata(
         List<String> warnings,
         // Day-6: present only when multi-hop fan-out ran for this request; omitted from JSON
         // otherwise so atomic/bypass responses don't carry an empty block.
-        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable MultihopMetadata multihop) {}
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable MultihopMetadata multihop,
+        // The standalone query a multi-turn follow-up was condensed to before retrieval, or null
+        // when nothing was rewritten (first turn / session-less / already standalone). Surfaced so
+        // a
+        // client can show "Interpreted as …"; omitted from JSON when null.
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String interpretedQuery) {}

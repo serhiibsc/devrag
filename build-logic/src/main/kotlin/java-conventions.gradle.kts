@@ -92,7 +92,9 @@ tasks.withType<Test>().configureEach {
             excludeTags("eval")
         }
     }
-    // Forward the required eval run date (ResultsWriter.requireDate / D9.4) to the forked test JVM,
-    // which does not inherit the Gradle JVM's -D system properties.
-    System.getProperty("eval.date")?.let { systemProperty("eval.date", it) }
+    // Forward eval.* system properties (eval.date — ResultsWriter.requireDate / D9.4 — eval.arm3,
+    // …) to the forked test JVM, which does not inherit the Gradle JVM's -D system properties.
+    System.getProperties().stringPropertyNames().filter { it.startsWith("eval.") }.forEach {
+        systemProperty(it, System.getProperty(it))
+    }
 }

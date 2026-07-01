@@ -12,6 +12,7 @@ import {
 } from '../lib/session'
 import { streamQuery } from '../lib/sseClient'
 import type { ConversationSummary, Message } from '../lib/types'
+import { CorpusSelector } from './CorpusSelector'
 import { MessageInput } from './MessageInput'
 import { MessageList } from './MessageList'
 import { Sidebar } from './Sidebar'
@@ -22,6 +23,8 @@ export function Chat() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [messages, setMessages] = useState<Message[]>([])
   const [streaming, setStreaming] = useState(false)
+  const [corpus, setCorpus] = useState('quarkus')
+  const [character, setCharacter] = useState('')
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -47,6 +50,7 @@ export function Chat() {
               id: crypto.randomUUID(),
               role: m.role === 'user' ? 'user' : 'assistant',
               text: m.text,
+              citations: m.citations,
             })),
           )
         })
@@ -83,6 +87,7 @@ export function Chat() {
           id: crypto.randomUUID(),
           role: m.role === 'user' ? 'user' : 'assistant',
           text: m.text,
+          citations: m.citations,
         })),
       )
     } catch {
@@ -109,7 +114,9 @@ export function Chat() {
     await refreshConversations()
   }
 
-  async function handleSend(text: string) {
+  // characterOverride lets an example chip apply its speaker filter immediately (state updates are
+  // async, so reading `character` here would lag a click that also calls setCharacter).
+  async function handleSend(text: string, characterOverride?: string) {
     if (streaming) return
 
     // Ensure a conversation id exists (mint + persist on the very first message / after delete).
@@ -129,14 +136,23 @@ export function Chat() {
     ])
     setStreaming(true)
 
+    const effectiveCharacter = characterOverride ?? character
+    const filter =
+      corpus === 'drama' && effectiveCharacter.trim()
+        ? { character: effectiveCharacter.trim().toUpperCase() }
+        : undefined
+
     try {
-      await streamQuery({ query: text }, convId, browserId.current, (event) => {
+      await streamQuery({ query: text, corpus, filter }, convId, browserId.current, (event) => {
         switch (event.type) {
           case 'token':
             patchAssistant(assistantId, (m) => ({ ...m, text: m.text + event.text }))
             break
           case 'citations':
             patchAssistant(assistantId, (m) => ({ ...m, citations: event.citations }))
+            break
+          case 'interpreted':
+            patchAssistant(assistantId, (m) => ({ ...m, interpretedAs: event.query }))
             break
           case 'warning':
             patchAssistant(assistantId, (m) => ({
@@ -167,7 +183,10 @@ export function Chat() {
   }
 
   return (
-    <div className="flex h-screen bg-gradient-to-b from-slate-50 to-slate-100 text-slate-900">
+    <div
+      data-corpus={corpus}
+      className="flex h-screen bg-gradient-to-b from-slate-50 to-slate-100 text-slate-900"
+    >
       <Sidebar
         conversations={conversations}
         activeId={conversationId}
@@ -182,20 +201,56 @@ export function Chat() {
           <div className="mx-auto flex w-full max-w-3xl items-center gap-3">
             <div>
               <h1 className="text-base font-semibold leading-tight">DevRAG</h1>
-              <p className="text-xs text-slate-500">Quarkus documentation assistant</p>
+              <p className="text-xs text-slate-500">Quarkus docs + Shakespeare drama</p>
             </div>
           </div>
         </header>
 
         <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-6 py-6">
-          <MessageList messages={messages} streaming={streaming} onExample={handleSend} />
+          <MessageList
+            messages={messages}
+            streaming={streaming}
+            corpus={corpus}
+            onExample={(q, ch) => {
+              if (ch !== undefined) setCharacter(ch)
+              void handleSend(q, ch)
+            }}
+          />
         </main>
 
         <footer className="border-t border-slate-200/70 bg-white/70 px-6 py-4 backdrop-blur">
           <div className="mx-auto w-full max-w-3xl">
-            <MessageInput disabled={streaming} onSend={handleSend} />
+            <CorpusSelector
+              corpus={corpus}
+              onCorpusChange={setCorpus}
+              character={character}
+              onCharacterChange={setCharacter}
+              disabled={streaming}
+              locked={messages.length > 0}
+            />
+            <MessageInput disabled={streaming} corpus={corpus} onSend={handleSend} />
             <p className="mt-2 text-center text-[11px] text-slate-400">
-              DevRAG answers only from the Quarkus docs — always check the cited sources.
+              DevRAG answers only from its indexed corpora — always check the cited sources.
+            </p>
+            <p className="mt-1 text-center text-[11px] text-slate-400">
+              Shakespeare texts from the{' '}
+              <a
+                className="underline hover:text-slate-600"
+                href="https://www.folgerdigitaltexts.org/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Folger Shakespeare
+              </a>
+              , ©&nbsp;Folger Shakespeare Library, licensed{' '}
+              <a
+                className="underline hover:text-slate-600"
+                href="https://creativecommons.org/licenses/by-nc/3.0/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                CC&nbsp;BY-NC&nbsp;3.0
+              </a>.
             </p>
           </div>
         </footer>

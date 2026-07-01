@@ -30,6 +30,17 @@ jobs:
           OPENAI_API_KEY: placeholder
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
+      # The HTML test report lives only on the ephemeral runner (the file:///home/runner/... path in
+      # the failure message) — it is NOT in GCP. On failure, upload it so it's downloadable from the
+      # run's "Artifacts" section. (The console log already names the failing test + assertion.)
+      - name: Upload test report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: backend/build/reports/tests/test
+          retention-days: 7
+
       # `gradle build` above already produced the bootJar (cached); the runtime Dockerfile just
       # COPYs it (no Gradle inside Docker), so this step is now a fast smoke of the image build.
       - name: Build Docker image (backend, prebuilt jar)

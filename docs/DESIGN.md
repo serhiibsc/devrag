@@ -11,7 +11,7 @@ access that does not go through a named-interface package (invariant #3).
 |---|---|---|
 | `common` | — (base leaf) | Shared DTOs (`QueryRequest` / `QueryResponse` / `Citation` / `ResponseMetadata` / `MultihopMetadata`), the `Mdc` and `LlmModels` constant holders, exception types. The thin leaf every module may depend on. |
 | `retrieval` | `common` | All `VectorStore` queries, reranking, citation assembly, and metadata-filtered retrieval (date-range + `sensitivity` Qdrant payload filtering, ADR-017). Owns **every** `VectorStore` reference (invariant #15); exposes the `RetrievalService` named interface. |
-| `ingestion` | `common` | AsciiDoc loaders, chunkers, embedding pipeline, Kafka producer/consumer. Internal sub-packages: `git`, `parse`, `chunk`, `kafka`, `embed`, `write`. Hosts the `CorpusSource` loader seam (ADR-017: Quarkus AsciiDoc = impl #1, Notion-export local-only = impl #2). |
+| `ingestion` | `common` | AsciiDoc loaders, chunkers, embedding pipeline, Kafka producer/consumer. Internal sub-packages: `git`, `parse`, `chunk`, `kafka`, `embed`, `write`. Hosts the `CorpusSource` loader seam (ADR-017: Quarkus AsciiDoc = impl #1, Folger TEI = impl #2). |
 | `agent` | `retrieval`, `common` | Query router, multi-hop retrieval + RRF fusion, source-aware synthesis with citations. Owns Spring AI's `DocumentRetriever` adapter (over `RetrievalService`); exposes `RagService`, `RoutingKeys`, `MultihopKeys`. |
 | `api` | `agent`, `retrieval`, `common` | REST controllers, `SseEmitter` streaming, OpenAPI; MCP tools in the `com.devrag.api.mcp` sub-package (`@McpTool` methods + the bare-SDK registrar). Uses `agent` for `answer_question` (`RagService`) and `retrieval` for the bare-SDK `search_docs`, which intentionally bypasses the agent layer (ADR-012). |
 | `eval` | — (open) | Offline measurement harness (ADR-018): golden-set loading, metric computation, `ResultsWriter`, and the `@Profile("eval")` answer-quality judges. Inert in serving. |
@@ -19,6 +19,30 @@ access that does not go through a named-interface package (invariant #3).
 Types that cross a module boundary live in that module's named-interface (non-`internal`) package;
 `*.internal` packages are module-private and enforced by Modulith. Each module has an `@ModuleTest`
 verifying its boundary.
+
+## Architectural invariants (must not violate)
+
+The load-bearing rules of the codebase; several are enforced by tests (`ModularityTest`,
+`McpToolArchitectureTest`, `EmbedDimGuard`). Long-form rationale lives in the ADRs (`docs/adr/`).
+
+1. **MCP tools are pure functions of arguments.** No memory advisors on `@McpTool` methods; memory is REST-only.
+2. **Embedding provider always swappable.** Domain code references only `EmbeddingModel` — no direct `OpenAiEmbeddingModel`/`OllamaEmbeddingModel` outside config.
+3. **Module dependencies enforced by Modulith.** Cross-module access only through named interfaces (`ApplicationModules.verify()` in `@ModuleTest`).
+4. **Secrets via env vars only.** `.env.example` committed; `.env` gitignored.
+5. **Logging via SLF4J → Logback only.** No `System.out` / `java.util.logging`; JSON appender in production.
+6. **Servlet stack only.** No WebFlux; streaming via `SseEmitter`.
+7. **No conversational state in the MCP transport layer**, even when Streamable HTTP supports sessions.
+8. **Chunks are `org.springframework.ai.document.Document`** — no custom Chunk type; metadata schema lives in `Document.metadata` (§5).
+9. **Vector writes go through Spring AI `VectorStore.add()`** — no direct `io.qdrant:client` write calls.
+10. **Deterministic point IDs.** Skip embedding if Qdrant already holds the ID. Point ID = `UUID.nameUUIDFromBytes((file_path + ":" + chunk_index))` (RFC 4122 v3 / MD5, Qdrant-compatible).
+11. **`EmbedDimGuard`** (`@PostConstruct`) asserts `EmbeddingModel.dimensions()` == collection dim; boot fails on mismatch. Disable via `ingest.embed-guard.enabled=false` only for DLT testing.
+12. **Kafka producer:** `enable.idempotence=true, acks=all`. **Consumer:** `ackMode=MANUAL_IMMEDIATE`, ack after the Qdrant write.
+13. **DLT topic name is `{topic}.dlt`** (dot separator) — custom `DeadLetterPublishingRecoverer` destination resolver (Spring's default `-dlt` is wrong).
+14. **LLM never returns URLs/sections/metadata** — only text + 0-based source indices; `Citation` records are hydrated server-side from retrieved `Document`s.
+15. **`retrieval` owns all `VectorStore` references.** `agent` depends only on `RetrievalService`; Spring AI's `DocumentRetriever` adapter lives in `agent`.
+16. **MCP tool classes (`com.devrag.api.mcp.*`) pass the `@Qualifier("mcpStateless")` `ChatClient`** to `RagService.answer(...)`, never the `@Primary` (memory) bean. Enforced by `McpToolArchitectureTest` (ArchUnit).
+17. **`mcp-stdio` profile bans stdout output** (`banner-mode=off`, console → stderr). Stdout is reserved for MCP JSON-RPC framing.
+18. **`sensitivity`-tagged retrieval.** Every chunk carries `sensitivity: high|low` — a security boundary (gates surfacing) and a Qdrant payload-filter input. Sensitive content is answered `surface-and-cite` only (ADR-009), never editorialized.
 
 ## 2. Query routing (ADR-013)
 
@@ -198,14 +222,31 @@ contains the following keys:
 |---|---|---|---|
 | `chunk_id` | `String` (UUID) | `"3fa85f64-..."` | SHA-256(filePath + ":" + chunkIndex) truncated to 128 bits; used as the Qdrant point ID |
 | `file_path` | `String` | `"quarkus-config-reference.adoc"` | Relative path within `docs/src/main/asciidoc/` |
-| `source` | `String` (URL) | `"https://github.com/quarkusio/quarkus/blob/3.36.0/docs/src/main/asciidoc/quarkus-config-reference.adoc"` | Canonical GitHub URL for citation |
+| `source` | `String` (URL) | `"https://github.com/quarkusio/quarkus/blob/3.36.0/docs/src/main/asciidoc/security-cors.adoc#when-to-accept-all-origins"` | Canonical GitHub URL for citation. Carries a `#<section_anchor>` fragment for chunks inside a heading (Part B); the preamble chunk keeps the bare file URL. |
+| `section_anchor` | `String` (optional) | `"when-to-accept-all-origins"` | GitHub heading-anchor slug of the section this chunk came from; absent on the anchorless preamble. Computed from the AsciiDoc AST (`AsciiDocLoader` → `GithubAnchor.slug`); drives the per-section `source` deep-link. |
 | `title` | `String` | `"Quarkus Configuration Reference"` | First `= ` heading in the .adoc file |
 | `quarkus_ref` | `String` | `"3.36.0"` | Git tag of the corpus snapshot |
-| `chunk_index` | `Integer` | `0` | 0-based position of this chunk within its source file |
+| `chunk_index` | `Integer` | `0` | 0-based position within the source file — **file-global**, counted across sections, so the point ID stays unique and the eval golden set keeps matching on `file_path` (Part B). |
 | `sensitivity` | `String` (`high`\|`low`) | `"low"` | Sensitivity tier of the source chunk: a security boundary (gates what may be surfaced) **and** a Qdrant payload-filter input (ADR-017). The Quarkus corpus is uniformly `low`. |
 
 The `Document.id` field is always equal to `chunk_id`. The Qdrant point ID is set to this value
 by Spring AI's `QdrantVectorStore`, making re-runs idempotent (ADR-008).
+
+#### Drama corpus metadata (Folger Shakespeare, ADR-017 D12.6)
+
+The drama corpus shares the common keys above (`chunk_id`, `source`, `title`, `sensitivity`,
+`chunk_index`) and adds the keys below. `file_path` is the play file plus a per-speech suffix
+(`Ham.xml#sp-0042`) so the deterministic point ID (ADR-008) stays unique per `<sp>`. These are the
+typed `FilterSpec` axes (`character`/`act`/`scene`) plus the citation anchor (`ftln_start`).
+
+| Key | Type | Example | Description |
+|---|---|---|---|
+| `character` | `String` (upper) | `"HAMLET"` | Speaker, uppercased — the `FilterSpec.character` axis (Qdrant `matchKeyword`) |
+| `act` | `String` | `"3"` | Act number — `FilterSpec.act` axis |
+| `scene` | `String` | `"1"` | Scene number — `FilterSpec.scene` axis |
+| `play` | `String` | `"Hamlet"` | Play title (TEI `<title>`) |
+| `line_type` | `String` (`dialogue`\|`stage_direction`) | `"dialogue"` | One `<sp>` speech, or a standalone `<stage>` direction |
+| `ftln_start` | `Integer` | `1762` | Speech-head Folger Through Line Number — the citation anchor, surfaced via `Citation.ftln` (server-hydrated, invariant #14). FTLNs restart at 1 in every play, so an FTLN is unique only **within** a play. |
 
 ### Pipeline flow
 
@@ -213,10 +254,12 @@ by Spring AI's `QdrantVectorStore`, making re-runs idempotent (ADR-008).
 CorpusSource.load()              — pluggable head (ADR-017; impl #1 = QuarkusAsciiDocCorpusSource)
   └ QuarkusDocsCloner.fetch()    — impl #1: sparse git clone at quarkus_ref tag
     → CorpusFilter.findFiles()   — impl #1: walks docs dir, excludes _* fragments
-    → AsciiDocLoader.load()      — impl #1: asciidoctorj UNSAFE mode, resolves include::, strips HTML
-                                   ⇒ RawCorpusDocument (text + source metadata, incl. sensitivity=low)
+    → AsciiDocLoader.load()      — impl #1: asciidoctorj UNSAFE mode, resolves include::, walks the
+                                   AST into per-section text + GitHub anchor slugs (flat-text fallback)
+                                   ⇒ RawCorpusDocument (text + source metadata + sections, sensitivity=low)
   → Chunker.chunk()              — RawCorpusDocument → Document; TokenTextSplitter(800t / 100c),
-                                   propagates source metadata + stamps chunk_id / chunk_index
+                                   propagates source metadata + stamps chunk_id / chunk_index;
+                                   section-aware when sections present (file-global index, source#anchor)
   → [ingest.async=false]  ChunkProcessor.process()
       → EmbeddingService.exists()   — raw Qdrant client ID lookup (ADR-007 read-side)
       → EmbeddingService.executeWithResilience()
@@ -245,7 +288,12 @@ AsciiDocLoader` chain above is impl #1's internals.
 | Impl | Corpus | Profile | Embeddings | Notes |
 |---|---|---|---|---|
 | #1 Quarkus AsciiDoc loader | Quarkus docs | any | per profile (OpenAI / Ollama) | asciidoctorj → Jsoup (ADR-002); the measurement corpus (§8) |
-| #2 Notion-export loader | personal knowledge base (generic) | `local` only | local Ollama all-minilm (384-dim) at index time | local-only; never committed/deployed; built Day 12 (§9) |
+| #2 Folger TEI loader (`FolgerXmlCorpusSource`) | Folger Shakespeare (7 plays) | `produce`/`consume` | local Ollama bge-m3 (1024d) | namespace-aware StAX, one doc per `<sp>`; committed under `data/folger/` (CC BY-NC 3.0); citation/cost eval corpus (ADR-017 D12.6) |
+
+The active impl is selected by `ingest.corpus` (default `quarkus`); each `CorpusSource.corpusId()`
+is the selector. Drama is ingested into its own collection via the produce-run collection-name
+override (`devrag_drama_1024`) — `ingestion` cannot reach `retrieval`'s registry, so it writes
+through the single auto-configured store with the name overridden (no Modulith crossing).
 
 ### Collection namespacing (per corpus + dim)
 
@@ -257,7 +305,29 @@ across the store (a hard isolation boundary, not a soft payload tag).
 |---|---|---|
 | Quarkus | OpenAI 1536d | `devrag_oai_1536` |
 | Quarkus | all-minilm 384d | `devrag_bge_384` (name kept for stability, ADR-003) |
-| personal | local Ollama all-minilm, 384d | `devrag_self_384` (local only — never provisioned in cloud) |
+| Quarkus | local Ollama bge-m3, 1024d | `devrag_bge_m3_1024` |
+| drama (Folger) | local Ollama bge-m3, 1024d | `devrag_drama_1024` (ADR-017 D12.6) |
+
+`CollectionNaming.of(corpusId, dim)` → `"devrag_" + corpusId + "_" + dim` produces the per-corpus
+names. The Quarkus collections keep their legacy **provider-token** names (`oai`/`bge`, not the
+corpus id), so the default corpus is special-cased to the auto-configured `VectorStore`;
+`CollectionNaming` is only invoked for non-default corpora. `retrieval.internal.CorpusVectorStores`
+is the registry that resolves a `corpusId` → `VectorStore` (default → the injected auto store; else
+build-and-cache a `QdrantVectorStore`, calling `afterPropertiesSet()` to create the collection) —
+keeping `retrieval` the sole `VectorStore` owner (invariant #15).
+
+### Query-time corpus selection + filter (ADR-017 D12.6)
+
+The corpus id (`CorpusKeys.CTX_CORPUS`) and a typed `FilterSpec(character, act, scene, sensitivity)`
+(`CorpusKeys.CTX_FILTER`) ride the same `Query.context()` channel as `routing.*` (§2) — written by
+`RagPromptBuilder` from `QueryRequest.corpus`/`filter`, copied onto the `Query` by the advisor, and
+read at retrieve-time by `VectorStoreRetrieverAdapter`, which calls the 5-arg
+`RetrievalService.retrieve(query, topK, minScore, corpusId, filter)`. Multi-hop (§3) inherits both
+because each sub-query copies the parent context. When the corpus is unpinned (`"auto"` / null), the
+`CorpusRouter` — a Haiku classifier mirroring the broad-vs-specific `QueryClassifier` (§2) — picks
+one of the routable corpora; this is the kernel of federated retrieval. `FilterSpec → Filter.Expression`
+is built inside `retrieval` (`FilterExpressionBuilder`, String EQ → `matchKeyword`); a future
+date-range axis must use `GTE`/`LTE` range, since numeric EQ is rejected for non-integral values.
 
 ## 5b. RAG patterns considered
 
@@ -395,49 +465,19 @@ branches in the production path.
 Each run writes `docs/experiments/results-<YYYY-MM-DD>.md`: a metrics table per variant + a short
 "what I found" narrative. The date is part of the filename (passed in, so runs are reproducible).
 
-## 9. Corpus pluggability & the two-artifact model (ADR-017)
+## 9. Corpus pluggability (ADR-017)
 
-The `CorpusSource` seam (§5) lets **one codebase** serve two artifacts from different corpora +
-profiles — not a fork. The personal corpus is documented here **only architecturally** (the
-privacy machinery, not its contents).
+The `CorpusSource` seam (§5) lets **one codebase** serve multiple public corpora — Quarkus AsciiDoc
+(the measurement corpus) and Folger Shakespeare — from different profiles, not a fork. Adding a
+corpus is a new `CorpusSource` impl + its own namespaced collection (§5); everything downstream
+(chunk → embed → `VectorStore.add()`) is corpus-agnostic and shared.
 
-| Artifact | Corpus | Repo / deploy | Embeddings | Visibility |
-|---|---|---|---|---|
-| DevRAG-public | Quarkus AsciiDoc (measurement corpus) | public repo, Cloud Run, Loom | OpenAI 1536 (cloud) / all-minilm 384 (local) | fully public |
-| DevRAG-personal | private knowledge base (generic) | local-only — never committed, deployed, or in the Loom | local Ollama all-minilm, 384-dim, at index time | local only |
-
-The split is enforced by configuration/profile + `.gitignore` + deploy scope, not by code.
-
-### Privacy / local-first posture
-
-- **Local embeddings at index time** — the personal corpus is embedded with local Ollama
-  all-minilm (384-dim), so source text never leaves the machine during ingestion (ADR-003
-  swappable `EmbeddingModel`). The personal corpus trades embedding strength for privacy
-  (local-first) and leans on D2 metadata filtering — and parked-D3 hybrid search — rather than a
-  larger or cloud embedder.
-- **Hard collection isolation** — `devrag_self_384` is never provisioned in cloud (§5
-  namespacing); a query targets exactly one corpus.
-- **`sensitivity: high|low`** — every chunk is tagged; the tag is a security boundary (gates
-  surfacing) and a retrieval-filter input.
-- **surface-and-cite** — sensitive content is answered by returning retrieved text + server-
-  hydrated citations (ADR-009), never editorialized or diagnosed.
-- **D3 parked** — a fully-private *local chat LLM* for generation is parked; Day 12 keeps
-  generation as-is and only index-time embeddings are local. Also parked: hybrid vector+BM25,
-  cross-source loaders, high-sensitivity longitudinal corpus.
-
-### MCP-over-personal
-
-MCP tools can target the personal collection (`local` profile only); multi-hop (ADR-014) works
-over it unchanged. MCP statelessness (ADR-004; invariants 1/7) is preserved — pointing a
-stateless tool at a different collection changes the **data source**, not the contract.
-
-### D2 — metadata-filtered retrieval (temporal + sensitivity)
-
-The retriever gains Qdrant **native payload filtering** exposed through the `DocumentRetriever`:
-date-range (temporal) + `sensitivity`. It rides the existing routing seam — the filter is a
-retrieve-time parameter on `Query.context()` (ADR-013), read by the inner retriever and applied
-as a Qdrant filter; multi-hop sub-queries inherit it unchanged. The `sensitivity` schema lands
-Day 8; the date-range filter lands Day 12. The `retrieval` module owns the filter (invariant 15).
+**Metadata-filtered retrieval.** The retriever exposes Qdrant **native payload filtering** through
+the `DocumentRetriever`: the typed `FilterSpec` (`character`/`act`/`scene`/`sensitivity`) rides the
+routing seam as a retrieve-time parameter on `Query.context()` (ADR-013), read by the inner retriever
+and applied as a Qdrant `Filter.Expression`; multi-hop sub-queries inherit it unchanged (§3). The
+`retrieval` module owns the filter (invariant #15). `sensitivity: high|low` is a general primitive —
+a security boundary (gates surfacing) and a filter input; all current corpora are `low`.
 
 ## 10. References
 

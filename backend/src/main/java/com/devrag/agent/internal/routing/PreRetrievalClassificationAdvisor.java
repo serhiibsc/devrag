@@ -57,7 +57,14 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
     @SuppressWarnings("NullAway")
     @Override
     public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
-        String text = request.prompt().getUserMessage().getText();
+        // Classify/decompose the rewritten standalone query when the contextualizer produced one
+        // (CTX_RETRIEVAL_QUERY), else the verbatim user message — mirrors the RAA query transformer
+        // so retrieval and routing run on the same resolved question (verbatim-memory decouple).
+        Object rewritten = request.context().get(RoutingKeys.CTX_RETRIEVAL_QUERY);
+        String text =
+                rewritten instanceof String standalone && !standalone.isBlank()
+                        ? standalone
+                        : request.prompt().getUserMessage().getText();
         Query query = Query.builder().text(text).context(request.context()).build();
 
         var ctx = new HashMap<String, Object>(request.context());

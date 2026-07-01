@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.devrag.ingestion.CorpusSource;
+import com.devrag.ingestion.RawCorpusDocument;
 import io.qdrant.client.PointIdFactory;
 import io.qdrant.client.QdrantClient;
 import java.nio.charset.StandardCharsets;
@@ -41,12 +42,12 @@ import org.testcontainers.redpanda.RedpandaContainer;
  * com.devrag.ingestion.ChunkProcessor} → embed → {@code VectorStore.add} → Qdrant. Asserts the
  * point lands by its deterministic {@code chunk_id} (the Qdrant point id, ADR-008).
  *
- * <p>Kept hermetic + fast: a {@link CorpusSource} mock neutralizes {@code IngestRunner} (no Quarkus
- * clone on startup), a stub {@link EmbeddingModel} avoids any embedding network call (it must
- * return its dimension synchronously — Qdrant schema init reads it at bean-creation, before any
- * stubbing), and {@code ChatModel} is mocked so the agent module wires without Anthropic.
- * {@code @Tag( "integration")} runs in the build by default and can be split into its own CI job
- * later.
+ * <p>Kept hermetic + fast: an inert {@link CorpusSource} stub (selected via {@code
+ * ingest.corpus=async-it}) neutralizes {@code IngestRunner} (no Quarkus clone on startup), a stub
+ * {@link EmbeddingModel} avoids any embedding network call (it must return its dimension
+ * synchronously — Qdrant schema init reads it at bean-creation, before any stubbing), and {@code
+ * ChatModel} is mocked so the agent module wires without Anthropic. {@code @Tag( "integration")}
+ * runs in the build by default and can be split into its own CI job later.
  */
 @SpringBootTest(
         properties = {
@@ -63,6 +64,9 @@ import org.testcontainers.redpanda.RedpandaContainer;
             "spring.ai.anthropic.api-key=test-key",
             // Stub embedding dim is fixed, not collection-name-encoded; the guard would reject it.
             "ingest.embed-guard.enabled=false",
+            // Select the inert stub CorpusSource below (not the real Quarkus loader → no repo
+            // clone).
+            "ingest.corpus=async-it",
         })
 @ActiveProfiles({"produce", "consume"})
 @Testcontainers
@@ -95,10 +99,6 @@ class AsyncIngestionPipelineIntegrationTest {
     @Autowired ChunkProducer chunkProducer;
 
     @Autowired QdrantClient qdrantClient;
-
-    // Mocked: IngestRunner (produce profile) would otherwise clone the Quarkus repo on startup.
-    // Mockito's default returns an empty list from load(), so the runner processes nothing.
-    @MockitoBean CorpusSource corpusSource;
 
     // Mocked: the agent module needs a ChatModel bean, but this test never exercises the chat path.
     @MockitoBean ChatModel chatModel;
@@ -172,6 +172,26 @@ class AsyncIngestionPipelineIntegrationTest {
                                     .map(t -> new Embedding(unitVector(), 0))
                                     .toList();
                     return new EmbeddingResponse(embeddings);
+                }
+            };
+        }
+
+        // Inert CorpusSource with a distinct id; paired with ingest.corpus=async-it so IngestRunner
+        // selects THIS (empty load → nothing ingested) and never the real Quarkus loader (no
+        // clone).
+        // A @Bean, not @MockitoBean: its corpusId() must be non-null at bean-creation, when
+        // IngestRunner's constructor runs CorpusSources.select (before any @BeforeEach stubbing).
+        @Bean
+        CorpusSource corpusSource() {
+            return new CorpusSource() {
+                @Override
+                public String corpusId() {
+                    return "async-it";
+                }
+
+                @Override
+                public List<RawCorpusDocument> load() {
+                    return List.of();
                 }
             };
         }

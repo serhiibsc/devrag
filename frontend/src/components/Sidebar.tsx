@@ -25,7 +25,7 @@ export function Sidebar({
   return (
     <aside className="flex h-screen w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="flex items-center gap-3 border-b border-slate-200/70 px-4 py-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[var(--accent-from)] to-[var(--accent-to)] text-white shadow-sm">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -42,7 +42,7 @@ export function Sidebar({
         </div>
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold leading-tight text-slate-900">DevRAG</h1>
-          <p className="truncate text-xs text-slate-500">Quarkus documentation assistant</p>
+          <p className="truncate text-xs text-slate-500">Grounded RAG · docs + drama</p>
         </div>
       </div>
 
@@ -51,7 +51,7 @@ export function Sidebar({
           type="button"
           onClick={onNewChat}
           disabled={disabled}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-[var(--accent-from)] to-[var(--accent-to)] px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <svg
             viewBox="0 0 24 24"
@@ -81,7 +81,7 @@ export function Sidebar({
                   <div
                     className={`group flex items-center gap-1 rounded-lg px-2 ${
                       active
-                        ? 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-100'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent-soft)]'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >

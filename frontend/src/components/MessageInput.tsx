@@ -1,11 +1,13 @@
 import { useState, type KeyboardEvent } from 'react'
+import { corpusCopy } from '../lib/corpusCopy'
 
 interface Props {
   readonly disabled: boolean
+  readonly corpus: string
   readonly onSend: (text: string) => void
 }
 
-export function MessageInput({ disabled, onSend }: Props) {
+export function MessageInput({ disabled, corpus, onSend }: Props) {
   const [value, setValue] = useState('')
 
   function submit() {
@@ -26,11 +28,11 @@ export function MessageInput({ disabled, onSend }: Props) {
   }
 
   return (
-    <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
+    <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
       <textarea
         className="flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] placeholder:text-slate-400 focus:outline-none"
         rows={2}
-        placeholder="Ask about Quarkus…"
+        placeholder={corpusCopy(corpus).placeholder}
         value={value}
         disabled={disabled}
         onChange={(e) => setValue(e.target.value)}
@@ -39,7 +41,7 @@ export function MessageInput({ disabled, onSend }: Props) {
       <button
         type="button"
         aria-label="Send"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white transition hover:bg-[var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-40"
         disabled={disabled || value.trim().length === 0}
         onClick={submit}
       >

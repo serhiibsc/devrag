@@ -1,5 +1,6 @@
 package com.devrag.agent.internal.answer;
 
+import com.devrag.agent.ConversationService;
 import com.devrag.agent.internal.citation.CitationHydrator;
 import com.devrag.common.Citation;
 import com.devrag.common.QueryRequest;
@@ -12,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -56,16 +58,19 @@ public class SseAnswerStreamer {
 
     private final RagPromptBuilder promptBuilder;
     private final CitationHydrator citationHydrator;
+    private final ConversationService conversationService;
     private final JsonMapper jsonMapper;
     private final String streamingSystemPrompt;
 
     public SseAnswerStreamer(
             RagPromptBuilder promptBuilder,
             CitationHydrator citationHydrator,
+            ConversationService conversationService,
             JsonMapper jsonMapper,
             @Value("classpath:prompts/rag-system-streaming.md") Resource streamingPromptResource) {
         this.promptBuilder = promptBuilder;
         this.citationHydrator = citationHydrator;
+        this.conversationService = conversationService;
         this.jsonMapper = jsonMapper;
         // Streaming prompt has no JSON envelope (ADR-015 D7.2); it asks for prose + a trailing
         // CITED
@@ -77,8 +82,10 @@ public class SseAnswerStreamer {
         CitedLineFilter filter = new CitedLineFilter();
         AtomicReference<List<Document>> documents = new AtomicReference<>(List.of());
 
+        var built = promptBuilder.build(request, client, streamingSystemPrompt);
+
         Flux<ServerSentEvent<String>> tokens =
-                promptBuilder.build(request, client, streamingSystemPrompt).stream()
+                built.spec().stream()
                         .chatClientResponse()
                         .doOnNext(response -> captureDocuments(response, documents))
                         .map(SseAnswerStreamer::deltaText)
@@ -105,10 +112,17 @@ public class SseAnswerStreamer {
                                     citationEvents(
                                             filter.fullText(),
                                             java.util.Objects.requireNonNullElse(
-                                                    documents.get(), List.<Document>of())));
+                                                    documents.get(), List.<Document>of()),
+                                            request.sessionId()));
                         });
 
-        return tokens.concatWith(citations).onErrorResume(this::errorEvent);
+        // "Interpreted as …": when a multi-turn follow-up was condensed to a standalone query,
+        // emit it first so the UI can show the rewrite before the answer streams in.
+        String interpreted = built.interpretedQuery();
+        Flux<ServerSentEvent<String>> head =
+                interpreted == null ? Flux.empty() : Flux.just(sse("interpreted", interpreted));
+
+        return head.concatWith(tokens).concatWith(citations).onErrorResume(this::errorEvent);
     }
 
     /** Captures the retrieved documents off the finish-reason response (RAA writes them there). */
@@ -151,19 +165,28 @@ public class SseAnswerStreamer {
      * An empty {@code CITED: []} is valid (no sources used) and emits empty citations without a
      * warning.
      */
-    private Flux<ServerSentEvent<String>> citationEvents(String text, List<Document> documents) {
+    private Flux<ServerSentEvent<String>> citationEvents(
+            String text, List<Document> documents, @Nullable String sessionId) {
         Matcher matcher = CITED_PATTERN.matcher(text);
         if (!matcher.find()) {
             log.warn("{}: no CITED line in stream output", CITATION_LINE_MISSING_WARNING);
+            conversationService.recordCitations(sessionId, List.of());
             return citationWarning();
         }
+        // Answer prose = everything before the CITED line; it feeds the text-fragment overlap.
+        String answer = text.substring(0, matcher.start()).strip();
         try {
             List<Integer> indices = parseIndices(matcher.group(1));
-            List<Citation> citations = citationHydrator.hydrate(indices, documents);
+            List<Citation> citations = citationHydrator.hydrate(indices, documents, answer);
+            // Persist so a reopened conversation can render its sources (chat memory drops them).
+            // Always exactly one record per answer (empty on the warning paths) → replay stays
+            // aligned with the assistant message the memory advisor stored this turn.
+            conversationService.recordCitations(sessionId, citations);
             return Flux.just(sse("citations", toJson(citations)));
         } catch (RuntimeException e) {
             log.warn(
                     "{}: malformed CITED line ({})", CITATION_LINE_MISSING_WARNING, e.getMessage());
+            conversationService.recordCitations(sessionId, List.of());
             return citationWarning();
         }
     }

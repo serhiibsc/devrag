@@ -1,5 +1,6 @@
 package com.devrag.agent;
 
+import com.devrag.common.Citation;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -40,4 +41,13 @@ public interface ConversationService {
      * it.
      */
     boolean delete(String browserId, String conversationId);
+
+    /**
+     * Persists one answer turn's hydrated citations so a reopened conversation can render its
+     * sources (chat memory keeps only message text). Append-only, in answer order — every answer
+     * that stores an assistant message must record exactly one entry (empty list when none) so
+     * replay stays aligned. Best-effort; never throws on the answer path. No-op when {@code
+     * conversationId} is blank (MCP / session-less calls).
+     */
+    void recordCitations(@Nullable String conversationId, List<Citation> citations);
 }

@@ -32,16 +32,19 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
     private final CorpusFilter filter;
     private final AsciiDocLoader loader;
     private final QuarkusDocsProperties props;
+    private final QuarkusConfigDocsSource configDocs;
 
     public QuarkusAsciiDocCorpusSource(
             QuarkusDocsCloner cloner,
             CorpusFilter filter,
             AsciiDocLoader loader,
-            QuarkusDocsProperties props) {
+            QuarkusDocsProperties props,
+            QuarkusConfigDocsSource configDocs) {
         this.cloner = cloner;
         this.filter = filter;
         this.loader = loader;
         this.props = props;
+        this.configDocs = configDocs;
     }
 
     @Override
@@ -79,6 +82,11 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
             }
         }
 
+        // Merge the config reference (property→default tables from quarkus.io) into the SAME
+        // corpus, so "what's the default of quarkus.http.port?" is answerable + cited (the
+        // config-default gap).
+        docs.addAll(configDocs.load());
+
         log.info("Quarkus corpus loaded: {} docs, {} skipped", docs.size(), skipped);
         return docs;
     }
@@ -92,6 +100,8 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
         meta.put("quarkus_ref", props.ref());
         meta.put("sensitivity", "low");
 
-        return new RawCorpusDocument(doc.text(), Map.copyOf(meta));
+        // sections (when present) drive section-aware chunking: the Chunker overrides each chunk's
+        // source to source#<anchor> while keeping file_path = the .adoc file (eval-safe).
+        return new RawCorpusDocument(doc.text(), Map.copyOf(meta), doc.sections());
     }
 }

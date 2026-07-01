@@ -16,7 +16,7 @@ export function Markdown({ children }: { readonly children: string }) {
           ul: ({ children }) => <ul className="mb-2 list-disc space-y-0.5 pl-5">{children}</ul>,
           ol: ({ children }) => <ol className="mb-2 list-decimal space-y-0.5 pl-5">{children}</ol>,
           a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer" className="text-indigo-600 underline">
+            <a href={href} target="_blank" rel="noreferrer" className="text-[var(--accent)] underline">
               {children}
             </a>
           ),

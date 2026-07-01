@@ -58,6 +58,9 @@ dependencies {
     implementation(libs.commons.lang3)
     implementation(libs.commons.collections4)
 
+    // Caffeine: read-through cache for replayed conversation citations (version from the Boot BOM).
+    implementation("com.github.ben-manes.caffeine:caffeine")
+
     implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
 
     implementation("org.springframework.boot:spring-boot-starter-kafka")

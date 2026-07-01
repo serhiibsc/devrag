@@ -40,4 +40,14 @@ public final class RoutingKeys {
      * says {@code src=multihop-sub} rather than misreporting {@code router}/{@code explicit}.
      */
     public static final String SRC_MULTIHOP_SUB = "multihop-sub";
+
+    /**
+     * The standalone query a multi-turn follow-up was condensed to (set by {@code RagPromptBuilder}
+     * when the contextualizer rewrote it). Present → retrieval/classification run on THIS query
+     * while the prompt's user message stays the verbatim follow-up — so chat memory stores what the
+     * user actually typed, but retrieval is still history-resolved. Read by {@code
+     * PreRetrievalClassificationAdvisor} (planner input) and the RAA query transformer (single-hop
+     * retrieval); absent → both use the verbatim user message unchanged.
+     */
+    public static final String CTX_RETRIEVAL_QUERY = "routing.retrievalQuery";
 }

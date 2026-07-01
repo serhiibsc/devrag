@@ -25,13 +25,16 @@ public class AnswerQuestionMcpTool {
 
     private static final String TOOL_NAME = "answer_question";
     private static final String TOOL_DESCRIPTION =
-            "Answer a Quarkus question using documentation retrieval. Returns Markdown with"
-                    + " inline citations.";
+            "Answer a question from a DevRAG corpus (Quarkus docs or Shakespeare drama) using"
+                    + " retrieval. Returns Markdown with inline citations.";
 
-    private static final String PARAM_QUERY_DESCRIPTION = "The Quarkus question to answer.";
+    private static final String PARAM_QUERY_DESCRIPTION = "The question to answer.";
     private static final String PARAM_TOP_K_DESCRIPTION =
             "Optional. Number of documentation chunks to retrieve (1-50). If omitted, the query"
                     + " router auto-selects (broad → 10, specific → 3).";
+    private static final String PARAM_CORPUS_DESCRIPTION =
+            "Optional. Corpus to search: 'quarkus' (default), 'drama' (Shakespeare), or 'auto' to"
+                    + " let the router choose. Omit for Quarkus.";
 
     private static final String MD_SOURCES_HEADER = "\n\n**Sources:**\n";
     private static final String MD_CITATION_DOT = ". ";
@@ -54,12 +57,15 @@ public class AnswerQuestionMcpTool {
             @McpToolParam(description = PARAM_QUERY_DESCRIPTION, required = true) String query,
             @McpToolParam(description = PARAM_TOP_K_DESCRIPTION, required = false)
                     @Nullable Integer topK,
+            @McpToolParam(description = PARAM_CORPUS_DESCRIPTION, required = false)
+                    @Nullable String corpus,
             McpMeta meta) {
 
         return McpCorrelation.withCorrelationId(
                 meta.meta(),
                 correlationId -> {
-                    var response = ragService.answer(query, normalizeTopK(topK), chatClient);
+                    var response =
+                            ragService.answer(query, normalizeTopK(topK), corpus, chatClient);
                     log.debug(
                             "answer_question correlationId={} chunks={} citations={}",
                             correlationId,

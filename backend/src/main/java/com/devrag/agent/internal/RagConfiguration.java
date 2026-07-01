@@ -2,6 +2,7 @@ package com.devrag.agent.internal;
 
 import com.devrag.agent.internal.retrieval.MultiHopRetriever;
 import com.devrag.agent.internal.retrieval.RrfFuser;
+import com.devrag.agent.internal.routing.RetrievalQueryTransformer;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -44,9 +45,15 @@ class RagConfiguration {
      * short-circuiting.
      */
     @Bean
-    RetrievalAugmentationAdvisor ragAdvisor(DocumentRetriever documentRetriever) {
+    RetrievalAugmentationAdvisor ragAdvisor(
+            DocumentRetriever documentRetriever,
+            RetrievalQueryTransformer retrievalQueryTransformer) {
         return RetrievalAugmentationAdvisor.builder()
                 .documentRetriever(documentRetriever)
+                // Redirect retrieval to the contextualizer's standalone rewrite when present, so
+                // the
+                // prompt's user message can stay the verbatim follow-up (verbatim-memory decouple).
+                .queryTransformers(retrievalQueryTransformer)
                 .queryAugmenter(
                         ContextualQueryAugmenter.builder()
                                 .allowEmptyContext(true)

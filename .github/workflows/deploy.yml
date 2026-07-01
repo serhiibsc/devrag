@@ -67,5 +67,5 @@ jobs:
           gcloud run deploy devrag-api \
             --image="$IMG" \
             --region="${REGION}" \
-            --update-env-vars=CORS_ALLOWED_ORIGIN=https://devrag-ui-nc3qcvjf2a-ew.a.run.app \
+            --update-env-vars=^@^CORS_ALLOWED_ORIGIN=https://devrag-ui-nc3qcvjf2a-ew.a.run.app,https://devrag-ui-732061617886.europe-west1.run.app \
             --quiet

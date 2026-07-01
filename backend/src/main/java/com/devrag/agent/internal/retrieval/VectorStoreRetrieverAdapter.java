@@ -1,7 +1,10 @@
 package com.devrag.agent.internal.retrieval;
 
+import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.agent.RoutingKeys;
+import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import java.util.List;
 import java.util.Map;
@@ -35,8 +38,10 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
     public List<Document> retrieve(Query query) {
         int topK = resolveTopK(query.context(), defaultTopK);
         double minScore = resolveMinScore(query.context(), similarityThreshold);
+        String corpusId = resolveCorpus(query.context());
+        FilterSpec filter = resolveFilter(query.context());
 
-        return retrievalService.retrieve(query.text(), topK, minScore).stream()
+        return retrievalService.retrieve(query.text(), topK, minScore, corpusId, filter).stream()
                 .map(
                         chunk ->
                                 Document.builder()
@@ -59,5 +64,17 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
     private static double resolveMinScore(Map<String, Object> context, double fallback) {
         Object raw = context.get(RoutingKeys.CTX_MIN_SCORE);
         return raw instanceof Number n ? Math.clamp(n.doubleValue(), 0.0, 1.0) : fallback;
+    }
+
+    /** Per-request {@code corpus.id} (explicit or router-resolved); else the default corpus. */
+    private static String resolveCorpus(Map<String, Object> context) {
+        Object raw = context.get(CorpusKeys.CTX_CORPUS);
+        return raw instanceof String s && !s.isBlank() ? s : CorpusIds.DEFAULT;
+    }
+
+    /** Per-request metadata {@code corpus.filter}; else no filter. */
+    private static FilterSpec resolveFilter(Map<String, Object> context) {
+        Object raw = context.get(CorpusKeys.CTX_FILTER);
+        return raw instanceof FilterSpec f ? f : FilterSpec.none();
     }
 }

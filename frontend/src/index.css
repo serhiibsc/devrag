@@ -29,3 +29,28 @@
 .animate-msg-in {
   animation: devrag-fade-in 0.18s ease-out;
 }
+
+/* Corpus accent theme — the highlight color follows the corpus dropdown.
+   Set via data-corpus on the chat root; every accent below reads var(--accent*). */
+:root,
+[data-corpus='quarkus'] {
+  --accent: #4f46e5;        /* indigo-600  — Quarkus (the original violet-ish) */
+  --accent-strong: #4338ca; /* indigo-700 */
+  --accent-from: #6366f1;   /* indigo-500 */
+  --accent-to: #7c3aed;     /* violet-600 */
+  --accent-soft: #e0e7ff;   /* indigo-100 */
+}
+[data-corpus='drama'] {
+  --accent: #ea580c;        /* orange-600 — Shakespeare (yellow-ish) */
+  --accent-strong: #c2410c; /* orange-700 */
+  --accent-from: #fbbf24;   /* amber-400 */
+  --accent-to: #ea580c;     /* orange-600 */
+  --accent-soft: #ffedd5;   /* orange-100 */
+}
+[data-corpus='auto'] {
+  --accent: #059669;        /* emerald-600 — Auto (greenish) */
+  --accent-strong: #047857; /* emerald-700 */
+  --accent-from: #34d399;   /* emerald-400 */
+  --accent-to: #0d9488;     /* teal-600 */
+  --accent-soft: #d1fae5;   /* emerald-100 */
+}

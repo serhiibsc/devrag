@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -74,6 +75,12 @@ public class Chunker {
      * <p>Source-level metadata (file_path, source, title, quarkus_ref, sensitivity) rides in from
      * the {@link RawCorpusDocument} and is propagated to every chunk by the splitter; this method
      * additionally stamps per-chunk chunk_id + chunk_index.
+     *
+     * <p>When the document carries {@link RawCorpusDocument#sections() sections} (the Quarkus
+     * AsciiDoc head), each section is split independently and its chunks get {@code source} =
+     * {@code source#<anchor>} + a {@code section_anchor}, but the {@code chunk_index} is a single
+     * file-global counter across all sections — so {@code file_path} stays the bare .adoc file and
+     * point ids remain deterministic (the eval golden set matches on {@code file_path}).
      */
     public List<Document> chunk(RawCorpusDocument doc) {
         var filePath = String.valueOf(doc.metadata().get("file_path"));
@@ -83,28 +90,72 @@ public class Chunker {
             return List.of();
         }
 
-        var seed = new Document(doc.text(), new HashMap<>(doc.metadata()));
-        var raw = splitter.apply(List.of(seed));
-
-        var result = new ArrayList<Document>(raw.size());
-        for (int i = 0; i < raw.size(); i++) {
-            var chunkId = deterministicUuid(filePath + ":" + i);
-            var text = raw.get(i).getText();
-            if (text == null) {
-                continue; // splitter shouldn't emit null text, but keep the writer's input non-null
-            }
-            var meta = new HashMap<String, Object>(raw.get(i).getMetadata());
-            meta.put("chunk_id", chunkId);
-            meta.put("chunk_index", i);
-            // Content fingerprint (MD5 via the same helper): unchanged text → same hash → skip;
-            // edited text → new hash → re-embed + upsert onto the stable point id (#8).
-            meta.put(CONTENT_HASH_KEY, deterministicUuid(text));
-            result.add(new Document(chunkId, text, meta));
-        }
+        var result =
+                doc.sections().isEmpty() ? chunkFlat(doc, filePath) : chunkSectioned(doc, filePath);
 
         metrics.chunksParsed(result.size());
         log.debug("Chunked {}: {} chunks", filePath, result.size());
         return result;
+    }
+
+    /**
+     * Whole-text chunking (flat corpora, e.g. Folger speeches): chunk_index is 0..n over the doc.
+     */
+    private List<Document> chunkFlat(RawCorpusDocument doc, String filePath) {
+        var seed = new Document(doc.text(), new HashMap<>(doc.metadata()));
+        var raw = splitter.apply(List.of(seed));
+        var result = new ArrayList<Document>(raw.size());
+        for (int i = 0; i < raw.size(); i++) {
+            var text = raw.get(i).getText();
+            if (text == null) {
+                continue; // splitter shouldn't emit null text, but keep the writer's input non-null
+            }
+            result.add(stamp(text, raw.get(i).getMetadata(), filePath, i));
+        }
+        return result;
+    }
+
+    /**
+     * Section-aware chunking: split each section's text on its own (so section boundaries are real
+     * chunk boundaries) while a single file-global counter assigns {@code chunk_index}. Anchored
+     * sections override {@code source} → {@code source#<anchor>} and add {@code section_anchor};
+     * the anchorless preamble keeps the bare file URL.
+     */
+    private List<Document> chunkSectioned(RawCorpusDocument doc, String filePath) {
+        var baseSource = String.valueOf(doc.metadata().getOrDefault("source", ""));
+        var result = new ArrayList<Document>();
+        int index = 0;
+        for (var section : doc.sections()) {
+            if (section.text().isBlank()) {
+                continue;
+            }
+            var meta = new HashMap<String, Object>(doc.metadata());
+            if (!section.anchor().isEmpty()) {
+                meta.put("source", baseSource + "#" + section.anchor());
+                meta.put("section_anchor", section.anchor());
+            }
+            var seed = new Document(section.text(), meta);
+            for (var raw : splitter.apply(List.of(seed))) {
+                var text = raw.getText();
+                if (text == null) {
+                    continue;
+                }
+                result.add(stamp(text, raw.getMetadata(), filePath, index++));
+            }
+        }
+        return result;
+    }
+
+    /** Stamps the deterministic id + chunk_index + content fingerprint onto one split chunk. */
+    private Document stamp(String text, Map<String, Object> rawMeta, String filePath, int index) {
+        var chunkId = deterministicUuid(filePath + ":" + index);
+        var meta = new HashMap<>(rawMeta);
+        meta.put("chunk_id", chunkId);
+        meta.put("chunk_index", index);
+        // Content fingerprint (MD5 via the same helper): unchanged text → same hash → skip;
+        // edited text → new hash → re-embed + upsert onto the stable point id (#8).
+        meta.put(CONTENT_HASH_KEY, deterministicUuid(text));
+        return new Document(chunkId, text, meta);
     }
 
     static String deterministicUuid(String input) {

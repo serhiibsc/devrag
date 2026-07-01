@@ -23,7 +23,9 @@ spring:
       chat:
         model: claude-sonnet-4-6
         max-tokens: 4096
-        temperature: 0.3
+        # temperature lives in application-cloud.yml (the serving profile), NOT here: the newest
+        # models deprecate it (Opus 4.8 returns 400 "temperature is deprecated for this model"), so
+        # keeping it out of the base lets the Shakespeare eval exercise Opus on the local profile.
     openai:
       api-key: ${OPENAI_API_KEY:placeholder}
   kafka:
@@ -69,11 +71,19 @@ quarkus:
 
 ingest:
   async: false
+  # Which CorpusSource a produce run ingests (by corpusId). One run = one corpus → its own
+  # collection (ADR-003). Override per run, e.g. --ingest.corpus=drama.
+  corpus: quarkus
 
 app:
   rag:
     top-k: 5
     similarity-threshold: 0.5
+    contextualize:
+      # Condense-question: rewrite a follow-up into a standalone query before retrieval so
+      # multi-turn anaphora ("how do I disable them?") retrieves correctly. No-op on the first turn
+      # and for session-less/MCP calls. Toggle off to restore single-turn behavior.
+      enabled: true
     multihop:
       enabled: true
       per-sub-top-k: 5

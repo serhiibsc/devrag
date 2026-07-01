@@ -24,7 +24,7 @@ class RagPromptConsistencyTest {
     /** Grounding rules that must appear verbatim in BOTH prompts regardless of output format. */
     private static final String[] SHARED_GROUNDING_RULES = {
         "ONLY information from the documentation excerpts",
-        "The provided Quarkus documentation does not cover this topic.",
+        "The provided sources do not cover this topic.",
         "Never invent URLs, class names, configuration keys",
         "1-based index in square brackets",
     };

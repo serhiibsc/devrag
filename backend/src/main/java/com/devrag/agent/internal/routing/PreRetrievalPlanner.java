@@ -1,9 +1,11 @@
 package com.devrag.agent.internal.routing;
 
+import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.MultihopProperties;
 import com.devrag.agent.internal.routing.RoutingDecision.Label;
+import com.devrag.common.CorpusIds;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,25 +42,31 @@ public class PreRetrievalPlanner {
 
     private final QueryClassifier classifier;
     private final QueryDecomposer decomposer;
+    private final CorpusRouter corpusRouter;
     private final ExecutorService multihopExecutor;
     private final boolean routerEnabled;
     private final boolean multihopEnabled;
+    private final boolean corpusRouterEnabled;
     private final int broadTopK;
     private final int specificTopK;
 
     public PreRetrievalPlanner(
             QueryClassifier classifier,
             QueryDecomposer decomposer,
+            CorpusRouter corpusRouter,
             ExecutorService multihopExecutor,
             MultihopProperties multihopProps,
             @Value("${app.rag.router.enabled:true}") boolean routerEnabled,
             @Value("${app.rag.router.top-k.broad:10}") int broadTopK,
-            @Value("${app.rag.router.top-k.specific:3}") int specificTopK) {
+            @Value("${app.rag.router.top-k.specific:3}") int specificTopK,
+            @Value("${app.rag.corpus-router.enabled:true}") boolean corpusRouterEnabled) {
         this.classifier = classifier;
         this.decomposer = decomposer;
+        this.corpusRouter = corpusRouter;
         this.multihopExecutor = multihopExecutor;
         this.routerEnabled = routerEnabled;
         this.multihopEnabled = multihopProps.enabled();
+        this.corpusRouterEnabled = corpusRouterEnabled;
         this.broadTopK = broadTopK;
         this.specificTopK = specificTopK;
     }
@@ -70,7 +78,14 @@ public class PreRetrievalPlanner {
         boolean explicitTopK = query.context().containsKey(RoutingKeys.CTX_TOP_K);
         boolean willClassifyRoute = routerEnabled && !explicitTopK;
 
-        // Two independent Haiku calls in parallel on virtual threads; each future is null when its
+        // Corpus routing fires only when the caller explicitly opted into "auto" (a pinned corpus
+        // or
+        // none costs no extra LLM call), keeping the default Quarkus path unchanged.
+        String requestedCorpus = corpusOf(query.context());
+        boolean routeCorpus =
+                corpusRouterEnabled && CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus);
+
+        // Independent Haiku calls in parallel on virtual threads; each future is null when its
         // branch is not needed this request, so the join below is a no-op for it.
         CompletableFuture<RoutingDecision> routeFuture =
                 willClassifyRoute
@@ -80,9 +95,13 @@ public class PreRetrievalPlanner {
                 multihopEnabled
                         ? CompletableFuture.supplyAsync(() -> decompose(text), multihopExecutor)
                         : null;
+        CompletableFuture<String> corpusFuture =
+                routeCorpus
+                        ? CompletableFuture.supplyAsync(() -> routeCorpus(text), multihopExecutor)
+                        : null;
 
         CompletableFuture<?>[] pending =
-                Stream.of(routeFuture, decomposeFuture)
+                Stream.of(routeFuture, decomposeFuture, corpusFuture)
                         .filter(Objects::nonNull)
                         .toArray(CompletableFuture<?>[]::new);
         if (pending.length > 0) {
@@ -92,7 +111,42 @@ public class PreRetrievalPlanner {
         Map<String, Object> plan = new HashMap<>();
         planRouting(plan, explicitTopK, routeFuture);
         planMultihop(plan, decomposeFuture);
+        planCorpus(plan, requestedCorpus, corpusFuture);
         return plan;
+    }
+
+    private static @Nullable String corpusOf(Map<String, Object> context) {
+        return context.get(CorpusKeys.CTX_CORPUS) instanceof String s ? s : null;
+    }
+
+    /**
+     * Resolves the {@code "auto"} corpus sentinel to a concrete id. A pinned corpus (or none) is
+     * left untouched — the advisor already carries it, or the retriever defaults. When {@code
+     * "auto"} was requested but corpus routing is disabled, it resolves to the default so the
+     * retriever never sees the sentinel.
+     */
+    private void planCorpus(
+            Map<String, Object> plan,
+            @Nullable String requestedCorpus,
+            @Nullable CompletableFuture<String> corpusFuture) {
+        if (corpusFuture != null) {
+            plan.put(CorpusKeys.CTX_CORPUS, corpusFuture.join());
+        } else if (CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus)) {
+            plan.put(CorpusKeys.CTX_CORPUS, CorpusIds.DEFAULT);
+        }
+    }
+
+    /** Corpus-router fail-safe: a blip falls back to the default corpus. */
+    private String routeCorpus(String query) {
+        try {
+            return corpusRouter.route(query);
+        } catch (RuntimeException e) {
+            log.warn(
+                    "corpus-route-failed query='{}' err={}; fail-safe DEFAULT",
+                    query,
+                    e.getMessage());
+            return CorpusIds.DEFAULT;
+        }
     }
 
     private void planRouting(

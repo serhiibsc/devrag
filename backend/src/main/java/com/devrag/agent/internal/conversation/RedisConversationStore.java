@@ -1,6 +1,7 @@
 package com.devrag.agent.internal.conversation;
 
 import com.devrag.agent.ConversationSummary;
+import com.devrag.common.Citation;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +14,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Durable conversation metadata on {@code cloud}, so the sidebar survives Cloud Run scale-to-zero
@@ -38,19 +41,25 @@ class RedisConversationStore implements ConversationStore {
 
     private static final String META_PREFIX = "devrag:conv:meta:";
     private static final String IDX_PREFIX = "devrag:conv:idx:";
+    private static final String CIT_PREFIX = "devrag:conv:cit:";
     private static final String F_BROWSER = "browserId";
     private static final String F_TITLE = "title";
     private static final String F_CREATED = "createdAt";
     private static final String F_UPDATED = "updatedAt";
+    private static final TypeReference<List<Citation>> CITATIONS_TYPE = new TypeReference<>() {};
 
     private final StringRedisTemplate redis;
     private final HashOperations<String, String, String> hash;
+    private final JsonMapper jsonMapper;
     private final Duration ttl;
 
     RedisConversationStore(
-            StringRedisTemplate redis, @Value("${app.chat.memory.ttl:PT24H}") Duration ttl) {
+            StringRedisTemplate redis,
+            JsonMapper jsonMapper,
+            @Value("${app.chat.memory.ttl:PT24H}") Duration ttl) {
         this.redis = redis;
         this.hash = redis.opsForHash();
+        this.jsonMapper = jsonMapper;
         this.ttl = ttl;
     }
 
@@ -131,11 +140,44 @@ class RedisConversationStore implements ConversationStore {
                 return false;
             }
             redis.delete(META_PREFIX + conversationId);
+            redis.delete(CIT_PREFIX + conversationId);
             redis.opsForZSet().remove(IDX_PREFIX + browserId, conversationId);
             return true;
         } catch (RuntimeException e) {
             log.warn("conv-store delete failed conv={} err={}", conversationId, e.getMessage());
             return false;
+        }
+    }
+
+    @Override
+    public void appendCitations(String conversationId, List<Citation> citations) {
+        String key = CIT_PREFIX + conversationId;
+        try {
+            redis.opsForList().rightPush(key, jsonMapper.writeValueAsString(citations));
+            redis.expire(key, ttl);
+        } catch (RuntimeException e) {
+            log.warn(
+                    "conv-store appendCitations failed conv={} err={}",
+                    conversationId,
+                    e.getMessage());
+        }
+    }
+
+    @Override
+    public List<List<Citation>> citations(String conversationId) {
+        try {
+            List<String> raw = redis.opsForList().range(CIT_PREFIX + conversationId, 0, -1);
+            if (raw == null || raw.isEmpty()) {
+                return List.of();
+            }
+            List<List<Citation>> out = new ArrayList<>(raw.size());
+            for (String json : raw) {
+                out.add(jsonMapper.readValue(json, CITATIONS_TYPE));
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.warn("conv-store citations failed conv={} err={}", conversationId, e.getMessage());
+            return List.of();
         }
     }
 

@@ -1,6 +1,7 @@
 package com.devrag.agent.internal.retrieval;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -8,8 +9,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.agent.RoutingKeys;
+import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
 import java.util.List;
@@ -21,9 +25,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.rag.Query;
 
 /**
- * Verifies the Day-5 read-side seam: the retriever picks {@code routing.topK} out of {@link
- * Query#context()} (written by {@link PreRetrievalClassificationAdvisor} at write-time) and falls
- * back to the constructor default when the key is missing or not an {@link Integer}.
+ * Verifies the read-side seam: the retriever picks {@code routing.topK} / {@code routing.minScore}
+ * and (ADR-017) {@code corpus.id} / {@code corpus.filter} out of {@link Query#context()} at
+ * retrieve-time, each falling back to its default when the key is missing or the wrong type.
  */
 @ExtendWith(MockitoExtension.class)
 class VectorStoreRetrieverAdapterTest {
@@ -42,63 +46,99 @@ class VectorStoreRetrieverAdapterTest {
         return Query.builder().text("anything").context(context).build();
     }
 
+    private void stubRetrieve() {
+        when(retrievalService.retrieve(
+                        anyString(), anyInt(), anyDouble(), anyString(), any(FilterSpec.class)))
+                .thenReturn(List.of());
+    }
+
     @Test
     void readsRoutingTopKFromContext() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of(RoutingKeys.CTX_TOP_K, 12)));
 
-        verify(retrievalService).retrieve("anything", 12, THRESHOLD);
+        verify(retrievalService)
+                .retrieve("anything", 12, THRESHOLD, CorpusIds.DEFAULT, FilterSpec.none());
     }
 
     @Test
     void fallsBackToDefaultWhenContextKeyAbsent() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of()));
 
-        verify(retrievalService).retrieve("anything", DEFAULT_TOP_K, THRESHOLD);
+        verify(retrievalService)
+                .retrieve(
+                        "anything", DEFAULT_TOP_K, THRESHOLD, CorpusIds.DEFAULT, FilterSpec.none());
     }
 
     @Test
     void fallsBackToDefaultWhenContextValueIsNotInteger() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of(RoutingKeys.CTX_TOP_K, "not-an-int")));
 
-        verify(retrievalService).retrieve("anything", DEFAULT_TOP_K, THRESHOLD);
+        verify(retrievalService)
+                .retrieve(
+                        "anything", DEFAULT_TOP_K, THRESHOLD, CorpusIds.DEFAULT, FilterSpec.none());
     }
 
     @Test
     void readsRoutingMinScoreFromContext() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of(RoutingKeys.CTX_MIN_SCORE, 0.8)));
 
-        verify(retrievalService).retrieve("anything", DEFAULT_TOP_K, 0.8);
+        verify(retrievalService)
+                .retrieve("anything", DEFAULT_TOP_K, 0.8, CorpusIds.DEFAULT, FilterSpec.none());
     }
 
     @Test
     void clampsOutOfRangeMinScore() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of(RoutingKeys.CTX_MIN_SCORE, 1.5)));
 
-        verify(retrievalService).retrieve("anything", DEFAULT_TOP_K, 1.0);
+        verify(retrievalService)
+                .retrieve("anything", DEFAULT_TOP_K, 1.0, CorpusIds.DEFAULT, FilterSpec.none());
     }
 
     @Test
     void fallsBackToDefaultThresholdWhenMinScoreAbsent() {
-        when(retrievalService.retrieve(anyString(), anyInt(), anyDouble())).thenReturn(List.of());
+        stubRetrieve();
 
         retriever().retrieve(queryWithContext(Map.of(RoutingKeys.CTX_TOP_K, 7)));
 
-        verify(retrievalService).retrieve("anything", 7, THRESHOLD);
+        verify(retrievalService)
+                .retrieve("anything", 7, THRESHOLD, CorpusIds.DEFAULT, FilterSpec.none());
+    }
+
+    @Test
+    void readsCorpusFromContext() {
+        stubRetrieve();
+
+        retriever().retrieve(queryWithContext(Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)));
+
+        verify(retrievalService)
+                .retrieve("anything", DEFAULT_TOP_K, THRESHOLD, CorpusIds.DRAMA, FilterSpec.none());
+    }
+
+    @Test
+    void readsFilterFromContext() {
+        stubRetrieve();
+        var filter = new FilterSpec("HAMLET", null, null, null);
+
+        retriever().retrieve(queryWithContext(Map.of(CorpusKeys.CTX_FILTER, filter)));
+
+        verify(retrievalService)
+                .retrieve("anything", DEFAULT_TOP_K, THRESHOLD, CorpusIds.DEFAULT, filter);
     }
 
     @Test
     void mapsChunksToDocumentsPreservingMetadataAndScore() {
-        when(retrievalService.retrieve(eq("anything"), anyInt(), anyDouble()))
+        when(retrievalService.retrieve(
+                        eq("anything"), anyInt(), anyDouble(), anyString(), any(FilterSpec.class)))
                 .thenReturn(
                         List.of(new RetrievedChunk("id-1", "text-1", Map.of("title", "T"), 0.87)));
 

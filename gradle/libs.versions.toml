@@ -25,13 +25,14 @@ commons-collections4  = "4.5.0"
 jsoup                 = "1.22.1"
 resilience4j          = "2.4.0"
 
-# null-safety enforcement (NullAway via Error Prone) — JDK 25.
-# Pinned as a MATCHED PAIR: NullAway 0.12.7 references com.google.errorprone.predicates.type.
-# DescendantOf, which Error Prone 2.50.0 removed (NoClassDefFoundError at compile) — so the two
-# "latest" versions are mutually incompatible. Kept on the known-good 2.42.0 / 0.12.6 pair until a
-# jointly-compatible release lands. (logstash-encoder 8.1 bumped independently — unrelated.)
-errorprone            = "2.42.0"
-nullaway              = "0.12.6"
+# null-safety enforcement (NullAway via Error Prone) — JDK 25. Keep as a MATCHED PAIR: NullAway
+# tracks Error Prone's internal API, so bump both together. The old 2.42.0 / 0.12.6 pin worked
+# around NullAway 0.12.7 referencing com.google.errorprone.predicates.type.DescendantOf, which
+# Error Prone 2.50.0 removed (NoClassDefFoundError). Resolved on the 0.13.x line: NullAway 0.13.7 +
+# Error Prone 2.50.0 are jointly compatible — compiles clean and a deliberate-violation probe
+# confirmed NullAway still enforces (bumped 2026-06-30; ISSUES item 10).
+errorprone            = "2.50.0"
+nullaway              = "0.13.7"
 errorprone-plugin     = "4.1.0"
 
 [libraries]

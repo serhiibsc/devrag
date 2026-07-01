@@ -1,29 +1,55 @@
 # DevRAG
 
-A Java/Spring **RAG service** that answers questions about [Quarkus](https://quarkus.io/) from its official AsciiDoc documentation — with a broad-vs-specific **query router**, **multi-hop retrieval**, and **source-aware synthesis** that returns answers with **server-hydrated citations**. Exposed as a streaming REST chat UI *and* as an **MCP server** (stdio + Streamable HTTP) consumable by Claude Desktop / Cursor / Claude.ai.
+A Java 25 / Spring Boot 4 **RAG service** over two corpora — the [Quarkus](https://quarkus.io/) docs and the Folger Shakespeare plays — with a broad-vs-specific **query router**, **multi-hop retrieval**, a query-time **corpus router + metadata filter**, and source-aware synthesis returning **server-hydrated citations**. Served as a streaming REST chat UI *and* an **MCP server** (stdio + Streamable HTTP) for Claude Desktop / Cursor / Claude.ai.
 
-A solo portfolio project built to demonstrate **LLM integration** — retrieval grounding, an agentic retrieval pipeline, and production-grade transports — not just LLM usage. Deployed to GCP Cloud Run on an all-free-tier managed stack.
+Solo portfolio project — built to prove LLM **integration** (retrieval grounding, an agentic pipeline, production transports), not LLM usage. Deployed to GCP Cloud Run on an all-free-tier managed stack.
 
 ## Live demo
 
-| | URL |
+| | |
 |---|---|
 | 💬 Chat UI | **https://devrag-ui-nc3qcvjf2a-ew.a.run.app** |
 | 🔌 API | `https://devrag-api-nc3qcvjf2a-ew.a.run.app` |
-| 📖 OpenAPI / Swagger | `https://devrag-api-nc3qcvjf2a-ew.a.run.app/swagger-ui.html` |
+| 📖 OpenAPI | `https://devrag-api-nc3qcvjf2a-ew.a.run.app/swagger-ui.html` |
 
-> _Loom walkthrough: **TBD**_ · First request after idle is a cold start (~20–40s); then it's fast.
+> _Loom walkthrough: **TBD**_ · the first request after idle is a ~20–40s cold start, then fast.
 
-## Headline finding
+**Try the multi-corpus pipeline** — pick a corpus in the UI (for drama, an optional speaker filter narrows retrieval):
 
-> **Two OpenAI-shaped constants were masking a cheaper model that was fine all along.** The similarity threshold (`0.5`) and chunk size (`800` tokens) were both implicitly calibrated to OpenAI-1536. Re-tuning *both* per-model, the **free local stack** (Ollama all-minilm, 384d) came out **competitive-to-better** than OpenAI `text-embedding-3-small` (1536d):
+| Ask | Corpus | What it shows |
+|---|---|---|
+| _"How do I enable CORS in Quarkus?"_ | Quarkus | the docs corpus |
+| _"What does Hamlet say about death?"_ + speaker `HAMLET` | Shakespeare | second corpus + the `character` metadata filter |
+| _"What's the famous dagger line in Macbeth?"_ | Auto | the Haiku **corpus router** picks `drama` for you |
 
-| Embedding stack | Recall@10 | MRR | Cost |
+```bash
+curl -s "$API/api/query" -H 'Content-Type: application/json' \
+  -d '{ "query": "What does Hamlet say about death?", "corpus": "drama", "filter": { "character": "HAMLET" } }'
+```
+`corpus` ∈ `quarkus` (default) · `drama` · `auto`; the same args are exposed on the MCP `answer_question` tool, and drama citations carry the Folger Through Line Number (`ftln`).
+
+## Two findings — the proof it's integration, not usage
+
+### 1 · A shared constant was a hidden coupling to one embedding model
+Re-tuning the similarity threshold *and* chunk size **per model** (both were silently calibrated to OpenAI-1536), the **free local stack** matched or beat the paid one:
+
+| Embedding | Recall@10 | MRR | Cost |
 |---|---|---|---|
-| OpenAI text-embedding-3-small (1536d) | 0.848 | 0.739 | paid API |
+| OpenAI text-embedding-3-small (1536d) | 0.848 | 0.739 | paid |
 | **Ollama all-minilm (384d, local)** | **0.913** | **0.816** | **free** |
 
-The sharp part isn't "local wins" — it's that a *shared constant is a hidden coupling to one model*, and the failure mode is silent (empty result sets, dropped docs; no exception). Full write-up: [docs/findings.md](docs/findings.md) · numbers: [docs/experiments/](docs/experiments/results-2026-06-14.md).
+The sharp part isn't "local wins" — it's that a shared constant is a hidden coupling to one model, and the failure mode is silent (empty result sets, no exception). → [eval writeup](docs/experiments/results-2026-06-10.md)
+
+### 2 · A cheap model + RAG cites verifiable lines; a frontier model fabricates them
+Three-arm citation eval over Shakespeare — each cited line scored **deterministically** against the committed Folger text (`FtlnIndex`, no LLM judge):
+
+| Arm | citation-acc | cited-golden | quote-real | $/query |
+|---|---|---|---|---|
+| Sonnet, no RAG | **3%** | 3% | 87% | $0.0015 |
+| **Haiku + RAG** | **82%** | 76% | 82% | $0.0017 |
+| Opus + RAG | 100% | 76% | 100% | $0.0103 |
+
+Both models *know* the lines (quote-real ~85%); only RAG can *cite* them (82% vs 3%, Δ +79pp), at comparable cost. The unlock is the **metadata filter** — semantic-only recall over Early-Modern verse is ~13%, filtering to the speaker lifts it to ~79%. And the sharp part: **Opus+RAG never fabricates (100%) but its *correctness* (cited-golden 76%) equals Haiku's at 6× the cost** — correctness is recall-bound, so you need better *retrieval* (hybrid BM25 is the next lever), not a bigger model. → [report](docs/experiments/shakespeare-2026-06-29.md)
 
 ## Architecture
 
@@ -33,114 +59,53 @@ graph TD
         CD[Claude Desktop / Claude.ai]
         UI[React Chat UI]
     end
-
     subgraph devrag-api [Cloud Run: devrag-api]
         REST[REST /api/*]
         MCP[MCP server]
-        AGT[Agent layer]
-        RET[Retrieval]
-        ING[Ingestion pipeline]
+        AGT["Agent — corpus router · query router · multi-hop"]
+        RET["Retrieval — VectorStore owner + metadata filter"]
+        ING[Ingestion: pluggable CorpusSource]
     end
-
     CD -->|stdio / Streamable HTTP| MCP
     UI -->|SSE + JSON| REST
     REST --> AGT
     MCP --> AGT
     AGT --> RET
-    RET -->|vector search| QD[(Qdrant Cloud)]
+    RET -->|vector search| QD[(Qdrant)]
     ING -->|embeddings| QD
-    ING -->|produce| RP[(Redpanda Cloud)]
-    RP -->|consume| ING
 ```
 
-### Query flow
+The LLM never returns URLs — it returns text plus 0-based source indices, and the server hydrates `Citation`s from the retrieved chunks. Ingestion is a pluggable `CorpusSource` → chunk → embed → `VectorStore.add()` pipeline. Module boundaries, the advisor-context seam, transports, and the metadata schema are in the design deep-dive.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as User (UI)
-    participant API as devrag-api
-    participant H as Haiku (router + decomposer)
-    participant E as OpenAI embeddings
-    participant Q as Qdrant Cloud
-    participant S as Sonnet
-    U->>API: POST /api/query/stream { query }
-    API->>H: classify broad/specific + decompose into sub-queries
-    API->>E: embed query / sub-queries
-    E-->>API: vectors
-    API->>Q: similarity search (router-resolved top-k)
-    Q-->>API: chunks (RRF-fused across sub-queries)
-    API->>S: synthesize answer grounded in chunks
-    S-->>API: answer + 0-based cited source indices
-    API->>API: hydrate Citations from retrieved chunks (server-side)
-    API-->>U: SSE token stream + Sources footer
-```
-
-The LLM never returns URLs or metadata — it returns text plus 0-based source indices, and the server hydrates `Citation` records from the retrieved documents. Ingestion is a pluggable `CorpusSource` → chunker → embedding → `VectorStore.add()` pipeline (sync or async via Redpanda).
+**Docs:** [design deep-dive + invariants](docs/DESIGN.md) · [architecture decisions (ADRs)](docs/adr/) · [eval methodology](docs/experiments/) · [runbook (dev + deploy)](docs/RUNBOOK.md) · [roadmap](docs/ROADMAP.md)
 
 ## Run locally
 
 ```bash
 # Prerequisites: Docker, Java 25, Node 20+, OPENAI_API_KEY, ANTHROPIC_API_KEY
 cp .env.example .env && $EDITOR .env
-docker compose up -d          # Qdrant (+ Ollama + Redpanda + Redis in the local profile)
+docker compose up -d                                          # Qdrant (+ Ollama + Redpanda + Redis)
 ./gradlew :backend:bootRun --args='--spring.profiles.active=local'
-curl http://localhost:8080/actuator/health
+cd frontend && npm install && npm run dev                     # UI on http://localhost:5173
 ```
 
-Frontend chat UI (Vite dev server on http://localhost:5173):
+## Deploy
 
-```bash
-cd frontend && npm install && npm run dev
-```
-
-## Deployment
-
-Two Cloud Run services in `europe-west1` (scale-to-zero free tier); keyless CI/CD via GitHub Actions
-+ Workload Identity Federation — no service-account JSON keys in the repo.
-
-- **`devrag-api`** — auto-deploys on push to `main` ([.github/workflows/deploy.yml](.github/workflows/deploy.yml)):
-  a cached Gradle build produces the bootJar, then a runtime-only [Dockerfile](backend/Dockerfile)
-  copies it in (plus an AppCDS archive for faster cold starts) — no Gradle inside Docker, so the
-  image build is seconds, not minutes.
-- **`devrag-ui`** — the React bundle on nginx, built/deployed manually
-  ([deploy/cloudbuild-ui.yaml](deploy/cloudbuild-ui.yaml)); `VITE_API_BASE_URL` is baked in at build
-  time and the API's `CORS_ALLOWED_ORIGIN` is set to the UI origin.
-
-**Managed services (all free tier):** Qdrant Cloud (vectors, gRPC 6334 + TLS) and Redis Cloud
-(durable chat memory + conversation metadata; requires RediSearch + RedisJSON). Redpanda is deferred —
-the one-time corpus ingest runs in-process (`ingest.async=false`), so serving never needs Kafka.
-Secrets live in Secret Manager and are injected as env vars (e.g. `redis-url` → `SPRING_DATA_REDIS_URL`).
-
-**Cost protection** (the API is public + unauthenticated): a per-IP rate limit and a global, Redis-backed
-daily quota return HTTP 429 (`app.security.public-api.*`), backed by a small `--max-instances` and
-provider spend caps. First-time GCP bootstrap (Artifact Registry, runtime + deployer service
-accounts, WIF pool) is scripted in [deploy/setup-gcp-cicd.sh](deploy/setup-gcp-cicd.sh).
-
-```bash
-git push origin main                                       # API → GitHub Actions builds + deploys
-gcloud builds submit --config deploy/cloudbuild-ui.yaml .  # UI (when the frontend changes)
-gcloud run deploy devrag-ui --region=europe-west1 \
-  --image=europe-west1-docker.pkg.dev/$PROJECT/devrag/devrag-ui:v1
-```
+Two scale-to-zero Cloud Run services in `europe-west1`, **keyless CI/CD** (GitHub Actions + Workload Identity Federation — no SA-key JSON in the repo). `git push origin main` builds the bootJar (cached Gradle, outside Docker) and deploys `devrag-api`; the UI deploys via `deploy/cloudbuild-ui.yaml`. All-free-tier managed services (Qdrant Cloud, Redis Cloud), secrets in Secret Manager, per-IP + global rate limits on the public API. → runbook: [docs/RUNBOOK.md](docs/RUNBOOK.md)
 
 ## Stack
 
 | Layer | Tech |
 |---|---|
-| Runtime | Java 25, Spring Boot 4.1, Spring Framework 7 (virtual threads, no WebFlux) |
-| AI | Spring AI 2.0, Anthropic Claude (Sonnet answers, Haiku routing) |
-| Embeddings | OpenAI text-embedding-3-small (cloud) · Ollama all-minilm (local) |
-| Vector store | Qdrant Cloud |
-| Chat memory | Redis Cloud (durable, cloud profile) |
-| Async pipeline | Redpanda Cloud (Kafka-compatible) |
+| Runtime | Java 25, Spring Boot 4.1, Spring Modulith (virtual threads, no WebFlux) |
+| AI | Spring AI 2.0, Anthropic Claude (Sonnet answers · Haiku routing) |
+| Embeddings | OpenAI text-embedding-3-small (cloud) · Ollama bge-m3 / all-minilm (local) |
+| Data | Qdrant (vectors) · Redis Cloud (chat memory) · Redpanda (async ingest) |
 | MCP | Spring AI MCP starters + bare `modelcontextprotocol/java-sdk` |
-| Frontend | React + Vite (served by nginx on Cloud Run) |
-| Deploy | GCP Cloud Run (2 services), Secret Manager, Artifact Registry; GitHub Actions + Workload Identity Federation |
+| Frontend · Deploy | React + Vite · GCP Cloud Run + Secret Manager + GitHub Actions/WIF |
 
-## Code quality
+The bet: as models commoditize, the durable value is *how you connect them to data* — grounded, federated (MCP), attributable, cheap. The code is shaped for that.
 
-```bash
-./gradlew check          # compile, tests, Spotless (google-java-format AOSP), Checkstyle, NullAway
-./gradlew spotlessApply  # auto-format Java sources (run before committing)
-```
+---
+
+Shakespeare texts: [Folger Shakespeare](https://www.folgerdigitaltexts.org/), © Folger Shakespeare Library, [CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/) ([attribution](data/folger/ATTRIBUTION.md)). · Quality gate: `./gradlew check` (compile · tests · Spotless AOSP · Checkstyle · NullAway).

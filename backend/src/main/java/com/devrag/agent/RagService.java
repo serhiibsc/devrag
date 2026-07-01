@@ -79,7 +79,15 @@ public class RagService {
      * {@link ChatClient}; MCP tools pass {@code @Qualifier("mcpStateless")} (invariant #16).
      */
     public QueryResponse answer(String query, @Nullable Integer topK, ChatClient client) {
-        return answer(new QueryRequest(query, topK), client);
+        return answer(query, topK, null, client);
+    }
+
+    /**
+     * Corpus-aware overload: {@code corpus} selects the corpus ({@code "auto"} → router); ADR-017.
+     */
+    public QueryResponse answer(
+            String query, @Nullable Integer topK, @Nullable String corpus, ChatClient client) {
+        return answer(new QueryRequest(query, topK).withCorpus(corpus), client);
     }
 
     /**
@@ -92,19 +100,17 @@ public class RagService {
         // Documents come back via ChatResponse metadata; the multi-hop summary AND the retrieval
         // timing ride the ChatClientResponse advisor context (the retriever writes them, RAA
         // preserves them onto the response context).
-        var rag =
-                timed(
-                        () ->
-                                promptBuilder
-                                        .build(request, client, systemPrompt)
-                                        .call()
-                                        .chatClientResponse());
+        var built = promptBuilder.build(request, client, systemPrompt);
+        var rag = timed(() -> built.spec().call().chatClientResponse());
         ChatClientResponse clientResponse = rag.value();
         ChatResponse chatResponse = java.util.Objects.requireNonNull(clientResponse.chatResponse());
         var documents = extractDocuments(chatResponse);
         var parsed = parser.parse(chatResponse);
         var hydration =
-                timed(() -> citationHydrator.hydrate(parsed.citedSourceIndices(), documents));
+                timed(
+                        () ->
+                                citationHydrator.hydrate(
+                                        parsed.citedSourceIndices(), documents, parsed.answer()));
         MultihopMetadata multihop = multihopMetadataOf(clientResponse.context());
 
         // Query-path timers (ADR-018). totalMs = the full advised call; retrievalMs is measured in
@@ -143,7 +149,8 @@ public class RagService {
                         tokens.output(),
                         quarkusRefOf(documents),
                         parsed.warnings(),
-                        multihop));
+                        multihop,
+                        built.interpretedQuery()));
     }
 
     /** Delimited SSE streaming; delegated to {@link SseAnswerStreamer}. */

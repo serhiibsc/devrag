@@ -54,12 +54,13 @@ import org.testcontainers.qdrant.QdrantContainer;
                     + "org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration",
             "spring.ai.anthropic.api-key=test-key",
             "ingest.embed-guard.enabled=false",
-            // Day-5 router + Day-6 multi-hop off in the smoke test: keeps the canned ChatModel mock
-            // to exactly one call per request (no classifier/decomposer Haiku calls), so the memory
-            // test can capture and assert the answer prompts deterministically. Both have dedicated
-            // unit tests.
+            // Day-5 router + Day-6 multi-hop + condense-question off in the smoke test: keeps the
+            // canned ChatModel mock to exactly one call per request (no classifier/decomposer/
+            // contextualizer Haiku calls), so the memory test can capture and assert the answer
+            // prompts deterministically. Each has dedicated unit tests.
             "app.rag.router.enabled=false",
             "app.rag.multihop.enabled=false",
+            "app.rag.contextualize.enabled=false",
         })
 @AutoConfigureMockMvc
 @Testcontainers

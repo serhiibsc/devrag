@@ -1,8 +1,8 @@
 # Cloud Build: build the backend image on GCP (amd64) and push to Artifact Registry.
 # MANUAL FALLBACK ONLY — the normal path is the GitHub Actions WIF pipeline
 # (.github/workflows/deploy.yml), which builds amd64 on its runner. The runtime Dockerfile COPYs a
-# prebuilt bootJar, so for this path build the jar first and ensure it reaches the upload (build/ is
-# gitignored, so add a .gcloudignore that re-includes backend/build/libs):
+# prebuilt bootJar, so build the jar first; the committed .gcloudignore re-includes
+# backend/build/libs in the upload (gitignored build/ + *.jar would otherwise be dropped):
 #   ./gradlew :backend:bootJar
 #   gcloud builds submit --config deploy/cloudbuild.yaml .
 steps:

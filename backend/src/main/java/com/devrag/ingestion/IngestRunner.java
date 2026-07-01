@@ -33,12 +33,14 @@ public class IngestRunner implements ApplicationRunner {
     private final ExecutorService ingestExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public IngestRunner(
-            CorpusSource corpusSource,
+            List<CorpusSource> corpusSources,
             Chunker chunker,
             ChunkProcessor processor,
             ChunkProducer producer,
             IngestProperties props) {
-        this.corpusSource = corpusSource;
+        // Inject ALL CorpusSource impls and pick by ingest.corpus, so a second corpus on the
+        // classpath never trips single-bean autowiring. Fails fast at startup on a bad corpus id.
+        this.corpusSource = CorpusSources.select(corpusSources, props.corpus());
         this.chunker = chunker;
         this.processor = processor;
         this.producer = producer;

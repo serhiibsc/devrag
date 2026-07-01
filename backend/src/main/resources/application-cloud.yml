@@ -27,6 +27,11 @@ spring:
   ai:
     model:
       embedding: openai
+    anthropic:
+      chat:
+        # Serving answer temperature (moved out of base application.yml so the Shakespeare eval can
+        # run Opus 4.8 on the local profile — Opus 4.8 rejects `temperature`). Sonnet 4.6 accepts it.
+        temperature: 0.3
     openai:
       embedding:
         model: text-embedding-3-small

@@ -16,7 +16,7 @@ export async function listConversations(browserId: string): Promise<Conversation
   return res.json()
 }
 
-/** Stored messages for a conversation (text only — citations are live-only). [] if not owned (404). */
+/** Stored messages for a conversation (assistant turns include persisted citations). [] if not owned (404). */
 export async function getConversation(
   browserId: string,
   id: string,

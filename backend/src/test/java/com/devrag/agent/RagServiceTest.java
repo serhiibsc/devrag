@@ -3,6 +3,8 @@ package com.devrag.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.devrag.agent.internal.answer.LlmAnswerParser;
@@ -11,6 +13,7 @@ import com.devrag.agent.internal.answer.RagPromptBuilder;
 import com.devrag.agent.internal.answer.SseAnswerStreamer;
 import com.devrag.agent.internal.citation.CitationHydrator;
 import com.devrag.agent.internal.routing.PreRetrievalClassificationAdvisor;
+import com.devrag.agent.internal.routing.QueryContextualizer;
 import com.devrag.common.QueryRequest;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
@@ -47,6 +50,8 @@ class RagServiceTest {
     @Mock RetrievalAugmentationAdvisor ragAdvisor;
     @Mock PreRetrievalClassificationAdvisor classificationAdvisor;
     @Mock MessageChatMemoryAdvisor memoryAdvisor;
+    @Mock QueryContextualizer queryContextualizer;
+    @Mock ConversationService conversationService;
 
     CitationHydrator citationHydrator =
             new CitationHydrator(new RagRetrievalProperties(5, 0.5, 200));
@@ -54,11 +59,19 @@ class RagServiceTest {
 
     @BeforeEach
     void setUp() {
-        var promptBuilder = new RagPromptBuilder(ragAdvisor, classificationAdvisor, memoryAdvisor);
+        // Pass-through by default: most tests cover answer/stream shape, not contextualization
+        // (lenient so the rewrite tests can override it without a strict-stub complaint).
+        lenient()
+                .when(queryContextualizer.contextualize(anyString(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        var promptBuilder =
+                new RagPromptBuilder(
+                        ragAdvisor, classificationAdvisor, memoryAdvisor, queryContextualizer);
         var sseStreamer =
                 new SseAnswerStreamer(
                         promptBuilder,
                         citationHydrator,
+                        conversationService,
                         JsonMapper.builder().build(),
                         new ClassPathResource("prompts/rag-system-streaming.md"));
         ragService =
@@ -200,12 +213,15 @@ class RagServiceTest {
                         .block();
 
         assertThat(events).isNotNull();
-        // Only the prose deltas are emitted as token events; the CITED line never leaks.
-        List<ServerSentEvent<String>> tokens =
-                events.stream().filter(e -> "token".equals(e.event())).toList();
-        assertThat(tokens)
-                .extracting(ServerSentEvent::data)
-                .containsExactly("Use the ", "ssl config [1].");
+        // The contract is the reassembled prose, not the token-chunk boundaries: the streamer holds
+        // back a short tail to guard a `CITED:` marker split across deltas, so it re-chunks the
+        // stream. Joining the token events must reproduce the prose, with the CITED line stripped.
+        String prose =
+                events.stream()
+                        .filter(e -> "token".equals(e.event()))
+                        .map(ServerSentEvent::data)
+                        .collect(java.util.stream.Collectors.joining());
+        assertThat(prose).isEqualTo("Use the ssl config [1].");
         assertThat(events).noneMatch(e -> e.data() != null && e.data().contains("CITED"));
         // Terminal event is the hydrated citations payload.
         ServerSentEvent<String> last = events.get(events.size() - 1);
@@ -244,6 +260,71 @@ class RagServiceTest {
 
         assertThat(events).isNotNull();
         assertCitationWarning(events);
+    }
+
+    @Test
+    void interpretedQuery_inMetadata_whenFollowUpRewritten() {
+        when(queryContextualizer.contextualize(anyString(), any()))
+                .thenReturn("how to disable Quarkus dev services");
+        stubChatClientChain(
+                "{\"answer\":\"Set quarkus.devservices.enabled=false.\",\"citedSourceIndices\":[]}",
+                List.of());
+
+        var response =
+                ragService.answer(new QueryRequest("how do I disable them?", null), chatClient);
+
+        assertThat(response.metadata().interpretedQuery())
+                .isEqualTo("how to disable Quarkus dev services");
+        // The prompt's user message stays the verbatim follow-up (memory stores what was typed).
+        verify(chatClientRequestSpec).user("how do I disable them?");
+    }
+
+    @Test
+    void interpretedQuery_null_whenNotRewritten() {
+        // Default pass-through stub → contextualized == raw → nothing to surface.
+        stubChatClientChain("{\"answer\":\"ok\",\"citedSourceIndices\":[]}", List.of());
+
+        var response =
+                ragService.answer(new QueryRequest("a standalone question", null), chatClient);
+
+        assertThat(response.metadata().interpretedQuery()).isNull();
+    }
+
+    @Test
+    void streamAnswer_emitsInterpretedEventFirst_whenFollowUpRewritten() {
+        when(queryContextualizer.contextualize(anyString(), any()))
+                .thenReturn("how to disable Quarkus dev services");
+        stubStream(
+                List.of(
+                        clientResponse("Set it to false [1].", List.of()),
+                        clientResponse("\nCITED: []", List.of())));
+
+        List<ServerSentEvent<String>> events =
+                ragService
+                        .streamAnswer(new QueryRequest("how do I disable them?", null), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        // The rewrite is the very first frame, before any prose token.
+        assertThat(events.get(0).event()).isEqualTo("interpreted");
+        assertThat(events.get(0).data()).isEqualTo("how to disable Quarkus dev services");
+        // The streamed prompt's user message is the verbatim follow-up (memory stores it).
+        verify(chatClientRequestSpec).user("how do I disable them?");
+    }
+
+    @Test
+    void streamAnswer_noInterpretedEvent_whenNotRewritten() {
+        stubStream(List.of(clientResponse("An answer [1].\nCITED: []", List.of())));
+
+        List<ServerSentEvent<String>> events =
+                ragService
+                        .streamAnswer(new QueryRequest("standalone", null), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        assertThat(events).extracting(ServerSentEvent::event).doesNotContain("interpreted");
     }
 
     private static void assertCitationWarning(List<ServerSentEvent<String>> events) {

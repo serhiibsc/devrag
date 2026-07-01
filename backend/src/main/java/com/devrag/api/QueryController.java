@@ -51,7 +51,9 @@ public class QueryController {
                 sessionId,
                 request.query());
         trackConversation(browserId, sessionId, request.query());
-        return ragService.answer(request.withSessionId(sessionId), chatClient);
+        var response = ragService.answer(request.withSessionId(sessionId), chatClient);
+        conversations.recordCitations(sessionId, response.citations());
+        return response;
     }
 
     /**
