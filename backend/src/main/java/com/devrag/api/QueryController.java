@@ -8,7 +8,6 @@ import com.devrag.common.QueryResponse;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -45,11 +44,11 @@ public class QueryController {
                     @Nullable String sessionId,
             @RequestHeader(value = Mdc.BROWSER_ID_HEADER, required = false)
                     @Nullable String browserId) {
-        log.debug(
-                "POST /api/query correlationId={} sessionId={} query='{}'",
-                MDC.get(Mdc.CORRELATION_ID),
-                sessionId,
-                request.query());
+        log.info(
+                "api_query query='{}' corpus={} topK={}",
+                request.query(),
+                request.corpus(),
+                request.topK());
         trackConversation(browserId, sessionId, request.query());
         var response = ragService.answer(request.withSessionId(sessionId), chatClient);
         conversations.recordCitations(sessionId, response.citations());
@@ -71,11 +70,11 @@ public class QueryController {
                     @Nullable String sessionId,
             @RequestHeader(value = Mdc.BROWSER_ID_HEADER, required = false)
                     @Nullable String browserId) {
-        log.debug(
-                "POST /api/query/stream correlationId={} sessionId={} query='{}'",
-                MDC.get(Mdc.CORRELATION_ID),
-                sessionId,
-                request.query());
+        log.info(
+                "api_query_stream query='{}' corpus={} topK={}",
+                request.query(),
+                request.corpus(),
+                request.topK());
         trackConversation(browserId, sessionId, request.query());
         return ragService.streamAnswer(request.withSessionId(sessionId), chatClient);
     }

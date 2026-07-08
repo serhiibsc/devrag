@@ -55,7 +55,7 @@ public class AnswerCorrectnessJudge {
                         + goldenAnswer
                         + "\n\nCandidate answer:\n"
                         + answer;
-        String reply = haiku.prompt().system(systemPrompt).user(userMessage).call().content();
+        var reply = haiku.prompt().system(systemPrompt).user(userMessage).call().content();
         boolean pass = reply != null && reply.strip().toLowerCase(Locale.ROOT).startsWith("yes");
         return new Verdict(pass, pass ? 1.0 : 0.0);
     }

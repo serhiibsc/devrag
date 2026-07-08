@@ -1,7 +1,6 @@
 package com.devrag.agent.internal.conversation;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import com.devrag.agent.internal.Prompts;
 import java.util.Arrays;
 import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +13,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
 /**
- * Generates a ≤3-word conversation title from the first user message via the cheap Haiku
+ * Generates a short (≤6-word) conversation title from the first user message via the cheap Haiku
  * {@code @Qualifier("classifier")} client (the same one used for routing/decomposition), mirroring
  * {@code QueryClassifier}'s structured-output pattern. Never throws: a parse failure or LLM blip
  * falls back to the first few words of the question, so a conversation always gets a legible title.
@@ -27,7 +26,7 @@ class ConversationTitleService {
 
     private static final BeanOutputConverter<TitleResponse> CONVERTER =
             new BeanOutputConverter<>(TitleResponse.class);
-    private static final int MAX_WORDS = 3;
+    private static final int MAX_WORDS = 6;
     private static final String EMPTY_FALLBACK = "New Chat";
 
     private final ChatClient classifier;
@@ -37,12 +36,12 @@ class ConversationTitleService {
             @Qualifier("classifier") ChatClient classifier,
             @Value("classpath:prompts/conversation-title.md") Resource promptResource) {
         this.classifier = classifier;
-        this.systemPrompt = load(promptResource).replace("{format}", CONVERTER.getFormat());
+        this.systemPrompt = Prompts.render(promptResource, CONVERTER);
     }
 
     String titleFor(String firstUserMessage) {
         try {
-            String raw =
+            var raw =
                     Objects.requireNonNullElse(
                             classifier
                                     .prompt()
@@ -51,8 +50,8 @@ class ConversationTitleService {
                                     .call()
                                     .content(),
                             "");
-            TitleResponse parsed = CONVERTER.convert(raw);
-            String cleaned = clean(parsed == null ? null : parsed.title());
+            var parsed = CONVERTER.convert(raw);
+            var cleaned = clean(parsed == null ? null : parsed.title());
             return cleaned.isBlank() ? fallback(firstUserMessage) : cleaned;
         } catch (RuntimeException e) {
             log.warn("conversation-title generation failed err={}", e.getMessage());
@@ -65,7 +64,7 @@ class ConversationTitleService {
         if (candidate == null) {
             return "";
         }
-        String stripped = candidate.replaceAll("[^\\p{L}\\p{Nd} ]", " ").trim();
+        var stripped = candidate.replaceAll("[^\\p{L}\\p{Nd} ]", " ").trim();
         return Arrays.stream(stripped.split("\\s+"))
                 .filter(w -> !w.isBlank())
                 .limit(MAX_WORDS)
@@ -74,15 +73,7 @@ class ConversationTitleService {
     }
 
     private static String fallback(String firstUserMessage) {
-        String cleaned = clean(firstUserMessage);
+        var cleaned = clean(firstUserMessage);
         return cleaned.isBlank() ? EMPTY_FALLBACK : cleaned;
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
     }
 }

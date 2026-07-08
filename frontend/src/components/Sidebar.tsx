@@ -3,21 +3,18 @@ import type { ConversationSummary } from '../lib/types'
 interface Props {
   readonly conversations: ConversationSummary[]
   readonly activeId: string | null
-  readonly disabled: boolean
+  readonly streamingIds: ReadonlySet<string>
+  readonly unread: string[]
   readonly onSelect: (id: string) => void
   readonly onDelete: (id: string) => void
   readonly onNewChat: () => void
 }
 
-/**
- * ChatGPT-style left sidebar: app header + "New chat" + a scrollable, browser-scoped conversation
- * list (backend is the source of truth). Switching/deleting are disabled mid-stream. Matches the
- * indigo/violet/slate aesthetic of the chat header and AdminPanel.
- */
 export function Sidebar({
   conversations,
   activeId,
-  disabled,
+  streamingIds,
+  unread,
   onSelect,
   onDelete,
   onNewChat,
@@ -36,8 +33,8 @@ export function Sidebar({
             className="h-5 w-5"
             aria-hidden="true"
           >
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
           </svg>
         </div>
         <div className="min-w-0">
@@ -50,8 +47,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={onNewChat}
-          disabled={disabled}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-[var(--accent-from)] to-[var(--accent-to)] px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-[var(--accent-from)] to-[var(--accent-to)] px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:opacity-90"
         >
           <svg
             viewBox="0 0 24 24"
@@ -88,16 +84,19 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={() => onSelect(c.id)}
-                      disabled={disabled}
                       title={c.title ?? 'New chat'}
-                      className="flex-1 truncate py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex-1 truncate py-2 text-left text-sm"
                     >
                       {c.title ?? 'New chat'}
                     </button>
+                    <ConvIndicator
+                      streaming={streamingIds.has(c.id)}
+                      unread={unread.includes(c.id)}
+                    />
                     <button
                       type="button"
                       onClick={() => onDelete(c.id)}
-                      disabled={disabled}
+                      disabled={streamingIds.has(c.id)}
                       aria-label="Delete conversation"
                       title="Delete conversation"
                       className="shrink-0 rounded-md p-1 text-slate-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
@@ -126,4 +125,26 @@ export function Sidebar({
       </nav>
     </aside>
   )
+}
+
+// A generating spinner, an unread dot, or nothing. The spinner stays visible on hover (delete is
+// disabled while streaming anyway); only the unread dot yields to the delete button.
+function ConvIndicator({ streaming, unread }: { readonly streaming: boolean; readonly unread: boolean }) {
+  if (streaming) {
+    return (
+      <span
+        className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-slate-300 border-t-[var(--accent)]"
+        aria-label="Generating an answer"
+      />
+    )
+  }
+  if (unread) {
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)] group-hover:hidden"
+        aria-label="New answer"
+      />
+    )
+  }
+  return null
 }

@@ -29,8 +29,8 @@ final class McpCorrelation {
      * logging.
      */
     static <T> T withCorrelationId(@Nullable Map<String, Object> meta, Function<String, T> body) {
-        String correlationId = fromMeta(meta);
-        String prior = MDC.get(Mdc.CORRELATION_ID);
+        var correlationId = fromMeta(meta);
+        var prior = MDC.get(Mdc.CORRELATION_ID);
         MDC.put(Mdc.CORRELATION_ID, correlationId);
         try {
             return body.apply(correlationId);

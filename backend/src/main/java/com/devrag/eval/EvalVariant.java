@@ -25,8 +25,8 @@ public record EvalVariant(
 
     /** The 12 meaningful cells of the sweep. */
     public static List<EvalVariant> matrix() {
-        List<EvalVariant> cells = new java.util.ArrayList<>();
-        for (String profile : List.of("local", "localai")) {
+        var cells = new java.util.ArrayList<EvalVariant>();
+        for (var profile : List.of("local", "localai")) {
             // router off, multi-hop off → topK is the active lever: sweep {3, 5, 10}.
             for (int topK : new int[] {3, 5, 10}) {
                 cells.add(cell(profile, false, false, topK));
@@ -43,7 +43,7 @@ public record EvalVariant(
 
     private static EvalVariant cell(
             String profile, boolean router, boolean multihop, @Nullable Integer topK) {
-        String label =
+        var label =
                 "%s|router=%s|multihop=%s|topK=%s"
                         .formatted(profile, router, multihop, topK == null ? "n/a" : topK);
         return new EvalVariant(label, profile, router, multihop, topK);

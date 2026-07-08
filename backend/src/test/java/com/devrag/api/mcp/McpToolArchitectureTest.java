@@ -2,9 +2,7 @@ package com.devrag.api.mcp;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.constructors;
 
-import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaConstructor;
-import com.tngtech.archunit.core.domain.JavaParameter;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchCondition;
@@ -27,7 +25,7 @@ class McpToolArchitectureTest {
 
     @Test
     void mcpToolsMustNotInjectDefaultChatClient() {
-        JavaClasses mcpClasses =
+        var mcpClasses =
                 new ClassFileImporter()
                         .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
                         .importPackages(MCP_PACKAGE);
@@ -48,7 +46,7 @@ class McpToolArchitectureTest {
                 "not inject a default (non-@Qualifier(\"mcpStateless\")) ChatClient") {
             @Override
             public void check(JavaConstructor ctor, ConditionEvents events) {
-                for (JavaParameter param : ctor.getParameters()) {
+                for (var param : ctor.getParameters()) {
                     if (!param.getRawType().isAssignableTo(ChatClient.class)) {
                         continue;
                     }

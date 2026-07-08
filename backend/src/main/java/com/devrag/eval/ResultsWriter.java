@@ -23,7 +23,7 @@ public final class ResultsWriter {
      * {@code now()} — a silent date would break reproducibility. Throws if absent.
      */
     public static String requireDate() {
-        String date = System.getProperty("eval.date");
+        var date = System.getProperty("eval.date");
         if (date == null || date.isBlank()) {
             throw new IllegalStateException(
                     "eval.date is required (-Deval.date=YYYY-MM-DD); refusing to default to now()");
@@ -33,7 +33,7 @@ public final class ResultsWriter {
 
     /** Writes {@code <experimentsDir>/results-<date>.md} and returns its path. */
     public static Path write(Path experimentsDir, ReportMeta meta, List<CellResult> cells) {
-        Path out = experimentsDir.resolve("results-" + meta.date() + ".md");
+        var out = experimentsDir.resolve("results-" + meta.date() + ".md");
         try {
             Files.createDirectories(experimentsDir);
             Files.writeString(out, render(meta, cells), StandardCharsets.UTF_8);
@@ -48,7 +48,7 @@ public final class ResultsWriter {
             throw new IllegalStateException("ReportMeta.date is required");
         }
 
-        StringBuilder md = new StringBuilder();
+        var md = new StringBuilder();
         md.append("# DevRAG evaluation — results ").append(meta.date()).append("\n\n");
         md.append("- Corpus: quarkusio/quarkus @ ").append(meta.corpusRef()).append('\n');
         md.append("- Retrieval metrics over the full golden set (")
@@ -76,37 +76,38 @@ public final class ResultsWriter {
                 .append(" embedding-model-specific — a shared constant near-empties a lower-scored")
                 .append(" model).\n\n");
 
-        md.append("| embedding | router | multihop | topK | Recall@K | MRR | faith% | rel% | corr%")
-                .append(" | p50 (ms) | in/out tok | $est |\n");
+        md.append(
+                row(
+                        "embedding",
+                        "router",
+                        "multihop",
+                        "topK",
+                        "Recall@K",
+                        "MRR",
+                        "faith%",
+                        "rel%",
+                        "corr%",
+                        "p50 (ms)",
+                        "in/out tok",
+                        "$est"));
         md.append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-        for (CellResult c : sorted(cells)) {
-            md.append("| ")
-                    .append(c.embedding())
-                    .append(" | ")
-                    .append(onOff(c.router()))
-                    .append(" | ")
-                    .append(onOff(c.multihop()))
-                    .append(" | ")
-                    .append(c.kLabel())
-                    .append(" | ")
-                    .append(fixed(c.meanRecallAtK(), 3))
-                    .append(" | ")
-                    .append(fixed(c.mrr(), 3))
-                    .append(" | ")
-                    .append(pct(c.faithfulnessRate()))
-                    .append(" | ")
-                    .append(pct(c.relevanceRate()))
-                    .append(" | ")
-                    .append(pct(c.correctnessRate()))
-                    .append(" | ")
-                    .append(c.p50LatencyMs())
-                    .append(" | ")
-                    .append(Math.round(c.meanInputTokens()))
-                    .append('/')
-                    .append(Math.round(c.meanOutputTokens()))
-                    .append(" | ")
-                    .append(fixed(c.estUsd(), 4))
-                    .append(" |\n");
+        for (var c : sorted(cells)) {
+            md.append(
+                    row(
+                            c.embedding(),
+                            onOff(c.router()),
+                            onOff(c.multihop()),
+                            c.kLabel(),
+                            fixed(c.meanRecallAtK(), 3),
+                            fixed(c.mrr(), 3),
+                            pct(c.faithfulnessRate()),
+                            pct(c.relevanceRate()),
+                            pct(c.correctnessRate()),
+                            Long.toString(c.p50LatencyMs()),
+                            Math.round(c.meanInputTokens())
+                                    + "/"
+                                    + Math.round(c.meanOutputTokens()),
+                            fixed(c.estUsd(), 4)));
         }
 
         md.append("\nRecall@K uses the K in the topK column (3/5/10 = router-off; `auto` =")
@@ -114,6 +115,11 @@ public final class ResultsWriter {
                 .append(" Recall@10 are not directly comparable; MRR is K-independent.\n\n");
         md.append("## What I found\n\n_Filled in by hand after the run._\n");
         return md.toString();
+    }
+
+    /** One Markdown table row: {@code | cell | cell | … |} plus a newline. */
+    private static String row(String... cells) {
+        return "| " + String.join(" | ", cells) + " |\n";
     }
 
     private static List<CellResult> sorted(List<CellResult> cells) {

@@ -1,5 +1,6 @@
 package com.devrag.ingestion.embed;
 
+import com.devrag.common.CollectionNaming;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -37,8 +38,15 @@ public class EmbedDimGuard {
     @PostConstruct
     void guard() {
         int dim = embeddingModel.dimensions();
-        // Collection name encodes dim by convention (devrag_bge_384, devrag_oai_1536)
-        if (collectionName.endsWith("_" + dim)) {
+        // Collection name encodes dim by convention (devrag_bge_384, devrag_oai_1536); hybrid
+        // collections append CollectionNaming.HYBRID_SUFFIX after the dim (devrag_drama_1024_h).
+        var base =
+                collectionName.endsWith(CollectionNaming.HYBRID_SUFFIX)
+                        ? collectionName.substring(
+                                0,
+                                collectionName.length() - CollectionNaming.HYBRID_SUFFIX.length())
+                        : collectionName;
+        if (base.endsWith("_" + dim)) {
             log.info("EmbedDimGuard OK: model={}d collection={}", dim, collectionName);
             return;
         }

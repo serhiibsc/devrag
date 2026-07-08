@@ -60,12 +60,12 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
         // Classify/decompose the rewritten standalone query when the contextualizer produced one
         // (CTX_RETRIEVAL_QUERY), else the verbatim user message — mirrors the RAA query transformer
         // so retrieval and routing run on the same resolved question (verbatim-memory decouple).
-        Object rewritten = request.context().get(RoutingKeys.CTX_RETRIEVAL_QUERY);
+        var rewritten = request.context().get(RoutingKeys.CTX_RETRIEVAL_QUERY);
         String text =
                 rewritten instanceof String standalone && !standalone.isBlank()
                         ? standalone
                         : request.prompt().getUserMessage().getText();
-        Query query = Query.builder().text(text).context(request.context()).build();
+        var query = Query.builder().text(text).context(request.context()).build();
 
         var ctx = new HashMap<String, Object>(request.context());
         ctx.putAll(planner.plan(query));
@@ -97,7 +97,7 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
     }
 
     private static void mirrorIfPresent(Map<String, Object> ctx, String key) {
-        Object value = ctx.get(key);
+        var value = ctx.get(key);
         if (value != null) {
             MDC.put(key, String.valueOf(value));
         }

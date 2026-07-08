@@ -18,7 +18,7 @@ public class MdcProducerInterceptor implements ProducerInterceptor<String, Objec
 
     @Override
     public ProducerRecord<String, Object> onSend(ProducerRecord<String, Object> producerRecord) {
-        String cid = MDC.get(CORRELATION_ID);
+        var cid = MDC.get(CORRELATION_ID);
         if (cid != null) {
             producerRecord.headers().add(CORRELATION_ID, cid.getBytes(UTF_8));
         }

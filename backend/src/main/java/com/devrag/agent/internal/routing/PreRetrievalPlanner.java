@@ -73,7 +73,7 @@ public class PreRetrievalPlanner {
 
     /** Context entries to merge into the retriever-visible context; never mutates {@code query}. */
     public Map<String, Object> plan(Query query) {
-        String text = query.text();
+        var text = query.text();
         // Explicit caller-supplied topK already sitting in the context short-circuits the router.
         boolean explicitTopK = query.context().containsKey(RoutingKeys.CTX_TOP_K);
         boolean willClassifyRoute = routerEnabled && !explicitTopK;
@@ -81,7 +81,7 @@ public class PreRetrievalPlanner {
         // Corpus routing fires only when the caller explicitly opted into "auto" (a pinned corpus
         // or
         // none costs no extra LLM call), keeping the default Quarkus path unchanged.
-        String requestedCorpus = corpusOf(query.context());
+        var requestedCorpus = corpusOf(query.context());
         boolean routeCorpus =
                 corpusRouterEnabled && CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus);
 
@@ -108,7 +108,7 @@ public class PreRetrievalPlanner {
             CompletableFuture.allOf(pending).join();
         }
 
-        Map<String, Object> plan = new HashMap<>();
+        var plan = new HashMap<String, Object>();
         planRouting(plan, explicitTopK, routeFuture);
         planMultihop(plan, decomposeFuture);
         planCorpus(plan, requestedCorpus, corpusFuture);
@@ -163,7 +163,7 @@ public class PreRetrievalPlanner {
             return;
         }
 
-        RoutingDecision decision = Objects.requireNonNull(routeFuture).join();
+        var decision = Objects.requireNonNull(routeFuture).join();
         int resolved = decision.label() == Label.BROAD ? broadTopK : specificTopK;
 
         plan.put(RoutingKeys.CTX_TOP_K, resolved);
@@ -185,7 +185,7 @@ public class PreRetrievalPlanner {
             return;
         }
 
-        List<String> subQueries = decomposeFuture.join().subQueries();
+        var subQueries = decomposeFuture.join().subQueries();
         boolean enabled = subQueries.size() > 1;
 
         plan.put(MultihopKeys.CTX_ENABLED, enabled);

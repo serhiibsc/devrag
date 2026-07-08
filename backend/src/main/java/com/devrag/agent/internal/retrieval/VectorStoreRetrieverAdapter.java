@@ -38,8 +38,8 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
     public List<Document> retrieve(Query query) {
         int topK = resolveTopK(query.context(), defaultTopK);
         double minScore = resolveMinScore(query.context(), similarityThreshold);
-        String corpusId = resolveCorpus(query.context());
-        FilterSpec filter = resolveFilter(query.context());
+        var corpusId = resolveCorpus(query.context());
+        var filter = resolveFilter(query.context());
 
         return retrievalService.retrieve(query.text(), topK, minScore, corpusId, filter).stream()
                 .map(
@@ -54,7 +54,7 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
     }
 
     private static int resolveTopK(Map<String, Object> context, int fallback) {
-        Object raw = context.get(RoutingKeys.CTX_TOP_K);
+        var raw = context.get(RoutingKeys.CTX_TOP_K);
         return raw instanceof Integer i ? i : fallback;
     }
 
@@ -62,19 +62,19 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
      * Per-request {@code routing.minScore} override, clamped to {@code [0,1]}; else the default.
      */
     private static double resolveMinScore(Map<String, Object> context, double fallback) {
-        Object raw = context.get(RoutingKeys.CTX_MIN_SCORE);
+        var raw = context.get(RoutingKeys.CTX_MIN_SCORE);
         return raw instanceof Number n ? Math.clamp(n.doubleValue(), 0.0, 1.0) : fallback;
     }
 
     /** Per-request {@code corpus.id} (explicit or router-resolved); else the default corpus. */
     private static String resolveCorpus(Map<String, Object> context) {
-        Object raw = context.get(CorpusKeys.CTX_CORPUS);
+        var raw = context.get(CorpusKeys.CTX_CORPUS);
         return raw instanceof String s && !s.isBlank() ? s : CorpusIds.DEFAULT;
     }
 
     /** Per-request metadata {@code corpus.filter}; else no filter. */
     private static FilterSpec resolveFilter(Map<String, Object> context) {
-        Object raw = context.get(CorpusKeys.CTX_FILTER);
+        var raw = context.get(CorpusKeys.CTX_FILTER);
         return raw instanceof FilterSpec f ? f : FilterSpec.none();
     }
 }

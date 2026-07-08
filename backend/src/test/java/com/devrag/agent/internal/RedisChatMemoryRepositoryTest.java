@@ -35,6 +35,9 @@ import org.testcontainers.utility.DockerImageName;
 @Testcontainers
 class RedisChatMemoryRepositoryTest {
 
+    // @Container hands the lifecycle to the Testcontainers extension — the IDE's resource-leak
+    // analysis can't see that, hence the suppression.
+    @SuppressWarnings("resource")
     @Container
     static final GenericContainer<?> REDIS =
             new GenericContainer<>(DockerImageName.parse("redis/redis-stack-server:latest"))

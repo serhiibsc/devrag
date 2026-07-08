@@ -28,13 +28,13 @@ class RrfFuserTest {
     @Test
     void fuse_threeListsOverlapping_matchesManualComputation() {
         // listA: a,b,c   listB: b,c,d   listC: c,d,e
-        List<List<Document>> lists =
+        var lists =
                 List.of(
                         List.of(doc("a"), doc("b"), doc("c")),
                         List.of(doc("b"), doc("c"), doc("d")),
                         List.of(doc("c"), doc("d"), doc("e")));
 
-        List<Document> fused = fuser.fuse(lists, K, 10);
+        var fused = fuser.fuse(lists, K, 10);
 
         // Manual: rank contributions are 1/(60+rank).
         double r1 = 1.0 / 61, r2 = 1.0 / 62, r3 = 1.0 / 63;
@@ -52,13 +52,13 @@ class RrfFuserTest {
     @Test
     void fuse_docInAllListsOutranksDocInOneList() {
         // 'shared' is rank-3 (worst) in every list; 'top' is rank-1 in exactly one list.
-        List<List<Document>> lists =
+        var lists =
                 List.of(
                         List.of(doc("top"), doc("x"), doc("shared")),
                         List.of(doc("y"), doc("z"), doc("shared")),
                         List.of(doc("p"), doc("q"), doc("shared")));
 
-        List<Document> fused = fuser.fuse(lists, K, 10);
+        var fused = fuser.fuse(lists, K, 10);
 
         // shared: 3 × 1/63 ≈ 0.0476 ; top: 1 × 1/61 ≈ 0.0164 → shared wins. The whole point of RRF.
         assertThat(fused.get(0).getId()).isEqualTo("shared");
@@ -67,9 +67,9 @@ class RrfFuserTest {
 
     @Test
     void fuse_singleListPassthrough_preservesOrderAndAddsRrfScore() {
-        List<Document> single = List.of(doc("a"), doc("b"), doc("c"), doc("d"));
+        var single = List.of(doc("a"), doc("b"), doc("c"), doc("d"));
 
-        List<Document> fused = fuser.fuse(List.of(single), K, 3);
+        var fused = fuser.fuse(List.of(single), K, 3);
 
         assertThat(fused).extracting(Document::getId).containsExactly("a", "b", "c");
         // rrf_score present and strictly decreasing with rank.
@@ -87,7 +87,7 @@ class RrfFuserTest {
 
     @Test
     void fuse_capRespected() {
-        List<List<Document>> lists =
+        var lists =
                 List.of(
                         List.of(doc("a"), doc("b"), doc("c"), doc("d"), doc("e")),
                         List.of(doc("f"), doc("g"), doc("h"), doc("i"), doc("j")),
@@ -95,7 +95,7 @@ class RrfFuserTest {
                         List.of(doc("p"), doc("q"), doc("r"), doc("s"), doc("t")),
                         List.of(doc("u"), doc("v"), doc("w"), doc("x"), doc("y")));
 
-        List<Document> fused = fuser.fuse(lists, K, 3);
+        var fused = fuser.fuse(lists, K, 3);
 
         assertThat(fused).hasSize(3);
     }
@@ -105,18 +105,17 @@ class RrfFuserTest {
         // doc 'one' is rank-1 in listA; doc 'two' is rank-2 in listA AND rank-2 in listB.
         // With small k, rank-1's contribution dominates → 'one' first.
         // With large k, the two near-equal ranks of 'two' sum past the single rank-1 of 'one'.
-        List<List<Document>> lists =
-                List.of(List.of(doc("one"), doc("two")), List.of(doc("filler"), doc("two")));
+        var lists = List.of(List.of(doc("one"), doc("two")), List.of(doc("filler"), doc("two")));
 
-        List<Document> kLarge = fuser.fuse(lists, 60, 10);
-        List<Document> kSmall = fuser.fuse(lists, 1, 10);
+        var kLarge = fuser.fuse(lists, 60, 10);
+        var kSmall = fuser.fuse(lists, 1, 10);
 
         // k=60: one=1/61≈0.0164 ; two=1/62+1/62≈0.0323 → two wins.
         assertThat(kLarge.get(0).getId()).isEqualTo("two");
         // k=1: one=1/2=0.5 ; two=1/3+1/3≈0.667 → two still wins, but the gap differs.
         // Assert the rankings differ in the score gap: pick an input where the order flips.
         // one=rank1 listA; two=rank2 listA only (remove from listB).
-        List<List<Document>> single = List.of(List.of(doc("one"), doc("two")));
+        var single = List.of(List.of(doc("one"), doc("two")));
         assertThat(fuser.fuse(single, 1, 10).get(0).getId()).isEqualTo("one");
         // Sanity: at least one ranking-affecting difference between k=1 and k=60 exists above.
         assertThat(kSmall.get(0).getId()).isEqualTo("two");
@@ -124,8 +123,8 @@ class RrfFuserTest {
 
     @Test
     void fuse_doesNotMutateInputAndPreservesScore() {
-        Document original = doc("a");
-        List<Document> fused = fuser.fuse(List.of(List.of(original)), K, 10);
+        var original = doc("a");
+        var fused = fuser.fuse(List.of(List.of(original)), K, 10);
 
         // Input document never gained an rrf_score.
         assertThat(original.getMetadata()).doesNotContainKey(RrfFuser.RRF_SCORE_METADATA_KEY);

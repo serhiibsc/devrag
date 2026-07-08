@@ -1,34 +1,16 @@
 # DevRAG
 
-A Java 25 / Spring Boot 4 **RAG service** over two corpora — the [Quarkus](https://quarkus.io/) docs and the Folger Shakespeare plays — with a broad-vs-specific **query router**, **multi-hop retrieval**, a query-time **corpus router + metadata filter**, and source-aware synthesis returning **server-hydrated citations**. Served as a streaming REST chat UI *and* an **MCP server** (stdio + Streamable HTTP) for Claude Desktop / Cursor / Claude.ai.
+A Java 25 / Spring Boot 4 **RAG service** over two corpora — the [Quarkus](https://quarkus.io/) docs and the Folger Shakespeare plays — with a broad-vs-specific **query router**, **multi-hop retrieval**, **hybrid dense + BM25 retrieval** (Qdrant named vectors, server-side RRF fusion), a query-time **corpus router + metadata filter**, and source-aware synthesis returning **server-hydrated citations**. Served as a streaming REST chat UI *and* an **MCP server** (stdio + Streamable HTTP) for Claude Desktop / Cursor / Claude.ai. Deployed to GCP Cloud Run on an all-free-tier managed stack.
 
-Solo portfolio project — built to prove LLM **integration** (retrieval grounding, an agentic pipeline, production transports), not LLM usage. Deployed to GCP Cloud Run on an all-free-tier managed stack.
+> _Loom walkthrough: **TBD**_
 
-## Live demo
+![DevRAG chat UI](docs/ui.png)
 
-| | |
-|---|---|
-| 💬 Chat UI | **https://devrag-ui-nc3qcvjf2a-ew.a.run.app** |
-| 🔌 API | `https://devrag-api-nc3qcvjf2a-ew.a.run.app` |
-| 📖 OpenAPI | `https://devrag-api-nc3qcvjf2a-ew.a.run.app/swagger-ui.html` |
+The REST API is documented with OpenAPI (Swagger UI); the same answer / corpus / metadata-filter surface is exposed as the MCP `answer_question` tool, and drama citations carry the Folger Through Line Number (`ftln`).
 
-> _Loom walkthrough: **TBD**_ · the first request after idle is a ~20–40s cold start, then fast.
+> **Corpus note:** the drama side is the Folger **primary text** (speeches, verbatim) plus a small set of short **editorial character/play blurbs** — a speeches-only corpus never *defines* its characters, so this gives grounded identity questions ("who is Othello?") something to cite.
 
-**Try the multi-corpus pipeline** — pick a corpus in the UI (for drama, an optional speaker filter narrows retrieval):
-
-| Ask | Corpus | What it shows |
-|---|---|---|
-| _"How do I enable CORS in Quarkus?"_ | Quarkus | the docs corpus |
-| _"What does Hamlet say about death?"_ + speaker `HAMLET` | Shakespeare | second corpus + the `character` metadata filter |
-| _"What's the famous dagger line in Macbeth?"_ | Auto | the Haiku **corpus router** picks `drama` for you |
-
-```bash
-curl -s "$API/api/query" -H 'Content-Type: application/json' \
-  -d '{ "query": "What does Hamlet say about death?", "corpus": "drama", "filter": { "character": "HAMLET" } }'
-```
-`corpus` ∈ `quarkus` (default) · `drama` · `auto`; the same args are exposed on the MCP `answer_question` tool, and drama citations carry the Folger Through Line Number (`ftln`).
-
-## Two findings — the proof it's integration, not usage
+## Aha moments
 
 ### 1 · A shared constant was a hidden coupling to one embedding model
 Re-tuning the similarity threshold *and* chunk size **per model** (both were silently calibrated to OpenAI-1536), the **free local stack** matched or beat the paid one:
@@ -40,16 +22,19 @@ Re-tuning the similarity threshold *and* chunk size **per model** (both were sil
 
 The sharp part isn't "local wins" — it's that a shared constant is a hidden coupling to one model, and the failure mode is silent (empty result sets, no exception). → [eval writeup](docs/experiments/results-2026-06-10.md)
 
-### 2 · A cheap model + RAG cites verifiable lines; a frontier model fabricates them
-Three-arm citation eval over Shakespeare — each cited line scored **deterministically** against the committed Folger text (`FtlnIndex`, no LLM judge):
+### 2 · Any model + RAG cites verifiable lines; no model can from memory
+Multi-arm citation eval over Shakespeare — each cited line scored **deterministically** against the committed Folger text (`FtlnIndex`, no LLM judge). The table is produced by a committed **evaluation harness** — a one-command test rig that replays a hand-labeled golden set through every model-and-RAG arm and scores each cited line against the source text — so it's a reproducible measurement anyone can re-run, not a curated screenshot. The memory column goes up to the newest frontier models:
 
 | Arm | citation-acc | cited-golden | quote-real | $/query |
 |---|---|---|---|---|
-| Sonnet, no RAG | **3%** | 3% | 87% | $0.0015 |
-| **Haiku + RAG** | **82%** | 76% | 82% | $0.0017 |
-| Opus + RAG | 100% | 76% | 100% | $0.0103 |
+| Sonnet 5, no RAG | 3% | 3% | 55% | $0.0032 |
+| Opus 4.8, no RAG | **5%** | 5% | 82% | $0.0032 |
+| **Haiku + RAG** | **74%** | 74% | 76% | $0.0017 |
+| Opus 4.8 + RAG | **97%** | 76% | 100% | $0.0103 |
 
-Both models *know* the lines (quote-real ~85%); only RAG can *cite* them (82% vs 3%, Δ +79pp), at comparable cost. The unlock is the **metadata filter** — semantic-only recall over Early-Modern verse is ~13%, filtering to the speaker lifts it to ~79%. And the sharp part: **Opus+RAG never fabricates (100%) but its *correctness* (cited-golden 76%) equals Haiku's at 6× the cost** — correctness is recall-bound, so you need better *retrieval* (hybrid BM25 is the next lever), not a bigger model. → [report](docs/experiments/shakespeare-2026-06-29.md)
+From memory, even the newest models know the *words* (Opus: 82% verbatim) and still fabricate the *reference* (≤5% citation accuracy) — grounding is not a model-size problem. Any model + retrieval flips it: Haiku hits 74% at $0.0017/query. The unlock is the **metadata filter** — semantic-only recall over Early-Modern verse is ~13%, filtering to the speaker lifts it to ~79%. And the sharp part: **Opus+RAG grounds 97% of its citations, yet its *correctness* (cited-golden 76%) sits at the retrieval-recall ceiling (79%)** — correctness is recall-bound, so you need better *retrieval*, not a bigger model. → [report](docs/experiments/shakespeare-2026-07-07.md)
+
+That recall bound is now broken at the root: **hybrid retrieval** (ADR-017 D3) adds a BM25-style sparse vector next to the dense one — stateless `{tokenHash → termFreq}` from a pinned shared encoder, IDF applied *server-side* by Qdrant — and fuses both arms with **server-side RRF** in a single query. Measured: retrieval recall **79% → 89%**, and cited-golden **74% → 84%** (Haiku) / **76% → 87%** (Opus) — correctness moved while grounding stayed put, confirming it was recall-bound all along. The subtle part: hybrid *lost* to dense at k=8 (RRF's equal weighting lets the sparse arm dilute a strong dense head) and only wins from k=12 — so the flip ships with a hybrid retrieval-depth floor, not just a new index. And because RRF scores aren't cosine, the exact-quote queries the 0.5 floor silently emptied (`search_docs` returning `[]`) now come back. → [hybrid report](docs/experiments/hybrid-comparison-2026-07-08.md)
 
 ## Architecture
 
@@ -103,8 +88,6 @@ Two scale-to-zero Cloud Run services in `europe-west1`, **keyless CI/CD** (GitHu
 | Data | Qdrant (vectors) · Redis Cloud (chat memory) · Redpanda (async ingest) |
 | MCP | Spring AI MCP starters + bare `modelcontextprotocol/java-sdk` |
 | Frontend · Deploy | React + Vite · GCP Cloud Run + Secret Manager + GitHub Actions/WIF |
-
-The bet: as models commoditize, the durable value is *how you connect them to data* — grounded, federated (MCP), attributable, cheap. The code is shaped for that.
 
 ---
 

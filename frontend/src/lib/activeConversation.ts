@@ -18,3 +18,18 @@ export function setCurrentConversationId(id: string): void {
 export function newConversationId(): string {
   return crypto.randomUUID()
 }
+
+const CORPUS_PREFIX = 'devrag.corpus.'
+
+/** The corpus a conversation was started with — persisted so switching chats restores it. */
+export function getConversationCorpus(id: string): string | null {
+  return localStorage.getItem(CORPUS_PREFIX + id)
+}
+
+export function setConversationCorpus(id: string, corpus: string): void {
+  localStorage.setItem(CORPUS_PREFIX + id, corpus)
+}
+
+export function clearConversationCorpus(id: string): void {
+  localStorage.removeItem(CORPUS_PREFIX + id)
+}

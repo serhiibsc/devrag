@@ -14,9 +14,9 @@ class EvalQuestionLoaderTest {
 
     /** Repo-root doc artifact; tests run from backend/, so walk up to find it (robust to cwd). */
     private static Path goldenSet() {
-        Path start = Path.of("").toAbsolutePath();
+        var start = Path.of("").toAbsolutePath();
         for (Path p = start; p != null; p = p.getParent()) {
-            Path candidate = p.resolve("docs/eval/questions.yaml");
+            var candidate = p.resolve("docs/eval/questions.yaml");
             if (Files.isRegularFile(candidate)) {
                 return candidate;
             }
@@ -26,7 +26,7 @@ class EvalQuestionLoaderTest {
 
     @Test
     void parsesGoldenSetWithRequiredFields() {
-        List<EvalQuestion> questions = loader.load(goldenSet());
+        var questions = loader.load(goldenSet());
 
         assertThat(questions).hasSizeGreaterThanOrEqualTo(15);
         assertThat(questions)
@@ -41,7 +41,7 @@ class EvalQuestionLoaderTest {
 
     @Test
     void coversAblationAxes_compositionalAndReferenceAnswers() {
-        List<EvalQuestion> questions = loader.load(goldenSet());
+        var questions = loader.load(goldenSet());
 
         long compositional =
                 questions.stream().filter(q -> q.goldenSourceIds().size() >= 2).count();
@@ -58,7 +58,7 @@ class EvalQuestionLoaderTest {
         var withTypo =
                 new EvalQuestion("q1", List.of("datasource.adoc", "typo-not-real.adoc"), null);
         var clean = new EvalQuestion("q2", List.of("kafka.adoc"), null);
-        Set<String> corpus = Set.of("datasource.adoc", "kafka.adoc", "rest.adoc");
+        var corpus = Set.of("datasource.adoc", "kafka.adoc", "rest.adoc");
 
         assertThat(EvalQuestionLoader.unknownSourceIds(List.of(withTypo, clean), corpus))
                 .containsExactly("typo-not-real.adoc");

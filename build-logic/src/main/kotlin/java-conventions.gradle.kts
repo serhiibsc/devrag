@@ -46,8 +46,7 @@ spotless {
 // NullAway null-safety enforcement. disableAllChecks() so ONLY NullAway runs — this avoids Error
 // Prone's whole suite (notably the JavaDoc checks that crash on Lombok-generated code under JDK 25).
 // JSpecifyMode + OnlyNullMarked read our @NullMarked package-infos for scope. ExcludedFieldAnnotations
-// keep Spring/Mockito-injected fields from tripping the field-initialization check. Main only —
-// test code is not analyzed (mocks/fixtures are noisy and not part of the contract).
+// keep Spring/Mockito-injected fields from tripping the field-initialization check.
 tasks.withType<JavaCompile>().configureEach {
     val isMain = name == "compileJava"
     options.errorprone {
@@ -65,7 +64,8 @@ tasks.withType<JavaCompile>().configureEach {
             ).joinToString(","),
         )
     }
-    // JEP 396: Error Prone needs access to internal javac APIs on JDK 16+.
+    
+    // JEP 396: Error Prone needs access to internal javac APIs on JDK 16+
     options.isFork = true
     options.forkOptions.jvmArgs!!.addAll(
         listOf(
@@ -85,15 +85,16 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform {
-        // The eval harness (ADR-018) boots full app contexts against live infra (Ollama/Qdrant +
-        // EmbedDimGuard @PostConstruct), so it is local-only — never in CI. Opt in with -PrunEval;
-        // otherwise excluded (the @Tag annotation alone does not exclude).
+        /** 
+        The eval harness boots full app contexts against live infra (Ollama/Qdrant +
+        EmbedDimGuard @PostConstruct), so it is local-only — never in CI. Opt in with -PrunEval;
+        otherwise excluded (the @Tag annotation alone does not exclude).
+        */ 
         if (!project.hasProperty("runEval")) {
             excludeTags("eval")
         }
     }
-    // Forward eval.* system properties (eval.date — ResultsWriter.requireDate / D9.4 — eval.arm3,
-    // …) to the forked test JVM, which does not inherit the Gradle JVM's -D system properties.
+    
     System.getProperties().stringPropertyNames().filter { it.startsWith("eval.") }.forEach {
         systemProperty(it, System.getProperty(it))
     }

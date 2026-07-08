@@ -33,13 +33,13 @@ final class CitedLineFilter {
         int marker = buffer.indexOf(MARKER);
         if (marker >= 0) {
             citedReached = true;
-            String prose = buffer.substring(emitted, marker).stripTrailing();
+            var prose = buffer.substring(emitted, marker).stripTrailing();
             emitted = buffer.length();
             return prose;
         }
         int safeEnd = buffer.length() - HOLDBACK;
         if (safeEnd > emitted) {
-            String prose = buffer.substring(emitted, safeEnd);
+            var prose = buffer.substring(emitted, safeEnd);
             emitted = safeEnd;
             return prose;
         }
@@ -51,7 +51,7 @@ final class CitedLineFilter {
      */
     String flush() {
         if (!citedReached && emitted < buffer.length()) {
-            String prose = buffer.substring(emitted);
+            var prose = buffer.substring(emitted);
             emitted = buffer.length();
             return prose;
         }

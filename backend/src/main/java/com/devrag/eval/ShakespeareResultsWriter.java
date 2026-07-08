@@ -10,10 +10,11 @@ import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Renders the Shakespeare three-arm citation/cost report (ADR-017 §C) — pure formatting, no infra,
+ * Renders the Shakespeare multi-arm citation/cost report (ADR-017 §C) — pure formatting, no infra,
  * so it is CI-unit-tested. The headline contrasts the cheap-model-plus-RAG arm against the
  * frontier-model-alone baseline on the two axes the eval exists to show: citation accuracy and cost
- * per query.
+ * per query. The ceiling paragraph's claims are computed from the data, never asserted from a
+ * template — an arm with parse failures must not be narrated as a capability result.
  */
 public final class ShakespeareResultsWriter {
 
@@ -22,7 +23,7 @@ public final class ShakespeareResultsWriter {
     /** Writes {@code <experimentsDir>/shakespeare-<date>.md} and returns its path. */
     public static Path write(
             Path experimentsDir, String date, String corpusRef, List<ShakespeareArmResult> arms) {
-        Path out = experimentsDir.resolve("shakespeare-" + date + ".md");
+        var out = experimentsDir.resolve("shakespeare-" + date + ".md");
         try {
             Files.createDirectories(experimentsDir);
             Files.writeString(out, render(date, corpusRef, arms), StandardCharsets.UTF_8);
@@ -40,7 +41,7 @@ public final class ShakespeareResultsWriter {
             throw new IllegalStateException("no arms completed");
         }
 
-        StringBuilder md = new StringBuilder();
+        var md = new StringBuilder();
         md.append("# DevRAG Shakespeare citation/cost eval — ").append(date).append("\n\n");
         md.append("- Corpus: ").append(corpusRef).append('\n');
         md.append("- Golden set: ")
@@ -70,91 +71,89 @@ public final class ShakespeareResultsWriter {
                         + " portfolio demonstration, not a benchmark.\n\n");
 
         md.append(
-                "| Arm | Model | RAG | answered | quote-real | citation-acc | cited-golden |"
-                        + " recall@K | latency ms | in tok | out tok | $/Mtok (in/out) | est $/query"
-                        + " |\n");
+                row(
+                        "Arm",
+                        "Model",
+                        "RAG",
+                        "answered",
+                        "quote-real",
+                        "citation-acc",
+                        "cited-golden",
+                        "recall@K",
+                        "latency ms",
+                        "in tok",
+                        "out tok",
+                        "$/Mtok (in/out)",
+                        "est $/query"));
         md.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
-        for (ShakespeareArmResult a : arms) {
-            md.append("| ")
-                    .append(a.label())
-                    .append(" | `")
-                    .append(a.model())
-                    .append("` | ")
-                    .append(a.rag() ? "yes" : "no")
-                    .append(" | ")
-                    .append(a.answered())
-                    .append('/')
-                    .append(a.questions())
-                    .append(" | ")
-                    .append(pct(a.quoteRealRate()))
-                    .append(" | ")
-                    .append(pct(a.citationAccuracy()))
-                    .append(" | ")
-                    .append(pct(a.citedGoldenRate()))
-                    .append(" | ")
-                    .append(a.rag() ? pct(a.recallRate()) : "—")
-                    .append(" | ")
-                    .append(num(a.meanLatencyMs()))
-                    .append(" | ")
-                    .append(num(a.meanInputTokens()))
-                    .append(" | ")
-                    .append(num(a.meanOutputTokens()))
-                    .append(" | ")
-                    .append(money2(a.usdPerMtokInput()))
-                    .append('/')
-                    .append(money2(a.usdPerMtokOutput()))
-                    .append(" | ")
-                    .append(usd(a.estUsdPerQuery()))
-                    .append(" |\n");
+        for (var a : arms) {
+            md.append(
+                    row(
+                            a.label(),
+                            "`" + a.model() + "`",
+                            a.rag() ? "yes" : "no",
+                            a.answered() + "/" + a.questions(),
+                            pct(a.quoteRealRate()),
+                            pct(a.citationAccuracy()),
+                            pct(a.citedGoldenRate()),
+                            a.rag() ? pct(a.recallRate()) : "—",
+                            num(a.meanLatencyMs()),
+                            num(a.meanInputTokens()),
+                            num(a.meanOutputTokens()),
+                            money2(a.usdPerMtokInput()) + "/" + money2(a.usdPerMtokOutput()),
+                            usd(a.estUsdPerQuery())));
         }
 
         appendHeadline(md, arms);
         return md.toString();
     }
 
+    /** One Markdown table row: {@code | cell | cell | … |} plus a newline. */
+    private static String row(String... cells) {
+        return "| " + String.join(" | ", cells) + " |\n";
+    }
+
     private static void appendHeadline(StringBuilder md, List<ShakespeareArmResult> arms) {
-        ShakespeareArmResult baseline = firstMatching(arms, false);
-        ShakespeareArmResult headline = firstMatching(arms, true);
+        var baseline = firstMatching(arms, false);
+        var headline = firstMatching(arms, true);
         if (baseline == null || headline == null) {
             return;
         }
         md.append("\n## Headline\n\n");
-        md.append("**")
-                .append(headline.label())
-                .append("** (cheap model + RAG) vs **")
-                .append(baseline.label())
-                .append("** (frontier model, no RAG):\n\n");
+        md.append(
+                "**%s** (cheap model + RAG) vs **%s** (frontier model, no RAG):\n\n"
+                        .formatted(headline.label(), baseline.label()));
         // The crux: the no-RAG model knows the lines (quote-real high) but invents the citation
         // (citation-acc low). RAG keeps the real quotes AND grounds the citation — cheaper.
-        md.append("- Quote is real (knows the line): ")
-                .append(pct(headline.quoteRealRate()))
-                .append(" vs ")
-                .append(pct(baseline.quoteRealRate()))
-                .append(" — both models *know* Shakespeare;\n");
-        double accDelta = (headline.citationAccuracy() - baseline.citationAccuracy()) * 100.0;
-        md.append("- Citation accurate (cites the right line): ")
-                .append(pct(headline.citationAccuracy()))
-                .append(" vs ")
-                .append(pct(baseline.citationAccuracy()))
-                .append(String.format(Locale.ROOT, "  (Δ %+.0f pp)", accDelta))
-                .append(" — only RAG can *cite* it;\n");
-        md.append("- Est. cost/query: ")
-                .append(usd(headline.estUsdPerQuery()))
-                .append(" vs ")
-                .append(usd(baseline.estUsdPerQuery()))
-                .append(costRatio(headline.estUsdPerQuery(), baseline.estUsdPerQuery()))
-                .append('\n');
         md.append(
-                        "\nThe frontier model answering from memory knows the words but fabricates the"
-                                + " reference; the cheap model + RAG grounds the citation in a retrieved line"
-                                + " you can verify — at a comparable or lower price. Retrieval recall (")
-                .append(pct(headline.recallRate()))
-                .append(") is the ceiling on the RAG arm's citation accuracy.\n");
+                "- Quote is real (knows the line): %s vs %s — both models *know* Shakespeare;\n"
+                        .formatted(pct(headline.quoteRealRate()), pct(baseline.quoteRealRate())));
+        double accDelta = (headline.citationAccuracy() - baseline.citationAccuracy()) * 100.0;
+        md.append(
+                String.format(
+                        Locale.ROOT,
+                        "- Citation accurate (cites the right line): %s vs %s  (Δ %+.0f pp) — only"
+                                + " RAG can *cite* it;\n",
+                        pct(headline.citationAccuracy()),
+                        pct(baseline.citationAccuracy()),
+                        accDelta));
+        md.append(
+                "- Est. cost/query: %s vs %s%s\n"
+                        .formatted(
+                                usd(headline.estUsdPerQuery()),
+                                usd(baseline.estUsdPerQuery()),
+                                costRatio(headline.estUsdPerQuery(), baseline.estUsdPerQuery())));
+        md.append(
+                ("\nThe frontier model answering from memory knows the words but fabricates the"
+                                + " reference; the cheap model + RAG grounds the citation in a retrieved"
+                                + " line you can verify — at a comparable or lower price. Retrieval recall"
+                                + " (%s) is the ceiling on the RAG arm's citation accuracy.\n")
+                        .formatted(pct(headline.recallRate())));
 
         // Frontier + RAG ceiling: a pricier RAG arm with the SAME correctness shows that retrieval,
         // not the answer model, bounds correctness — the cheap model already saturates it.
         ShakespeareArmResult ceiling = null;
-        for (ShakespeareArmResult a : arms) {
+        for (var a : arms) {
             if (a.rag()
                     && a.estUsdPerQuery() > headline.estUsdPerQuery()
                     && (ceiling == null || a.estUsdPerQuery() > ceiling.estUsdPerQuery())) {
@@ -162,26 +161,49 @@ public final class ShakespeareResultsWriter {
             }
         }
         if (ceiling != null) {
-            md.append("\n**Frontier + RAG ceiling — ")
-                    .append(ceiling.label())
-                    .append(":** grounding is near-perfect (citation-acc ")
-                    .append(pct(ceiling.citationAccuracy()))
-                    .append("), yet correctness (cited-golden ")
-                    .append(pct(ceiling.citedGoldenRate()))
-                    .append(") is the *same* as ")
-                    .append(headline.label())
-                    .append(" (")
-                    .append(pct(headline.citedGoldenRate()))
-                    .append(") at ")
-                    .append(
-                            String.format(
-                                    Locale.ROOT,
-                                    "%.0f×",
-                                    ceiling.estUsdPerQuery() / headline.estUsdPerQuery()))
-                    .append(
-                            " the cost. Retrieval recall, not the answer model, bounds correctness —"
-                                    + " the cheap model already saturates it.\n");
+            md.append(
+                    String.format(
+                            Locale.ROOT,
+                            "\n**Frontier + RAG ceiling — %s:** citation-acc %s, cited-golden %s vs"
+                                    + " %s's %s, at %.0f× the cost. %s\n",
+                            ceiling.label(),
+                            pct(ceiling.citationAccuracy()),
+                            pct(ceiling.citedGoldenRate()),
+                            headline.label(),
+                            pct(headline.citedGoldenRate()),
+                            ceiling.estUsdPerQuery() / headline.estUsdPerQuery(),
+                            ceilingVerdict(ceiling, headline)));
         }
+    }
+
+    /**
+     * The ceiling arm's conclusion, computed from the data: parse trouble → warn; ~equal
+     * correctness → retrieval is the binding constraint; higher → the bigger model buys headroom;
+     * lower → an anomaly worth investigating before narrating.
+     */
+    private static String ceilingVerdict(
+            ShakespeareArmResult ceiling, ShakespeareArmResult headline) {
+        if (ceiling.questions() > 0 && ceiling.answered() < ceiling.questions() * 0.9) {
+            return """
+                    ⚠ This arm answered %d/%d — the misses are usually output-parsing failures, \
+                    not capability; fix the harness and re-run before reading this row."""
+                    .formatted(ceiling.answered(), ceiling.questions());
+        }
+        double deltaPp = (ceiling.citedGoldenRate() - headline.citedGoldenRate()) * 100.0;
+        if (Math.abs(deltaPp) <= 5.0) {
+            return "Same correctness at a multiple of the price: retrieval recall, not the answer"
+                    + " model, bounds correctness — the cheap model already saturates it.";
+        }
+        if (deltaPp > 0) {
+            return String.format(
+                    Locale.ROOT,
+                    "The bigger model buys %+.0f pp of correctness — retrieval recall (%s) is still"
+                            + " the hard ceiling.",
+                    deltaPp,
+                    pct(ceiling.recallRate()));
+        }
+        return "⚠ Correctness below the cheap arm — investigate (parse failures, refusals, or"
+                + " prompt mismatch) before reading capability into this row.";
     }
 
     private static String costRatio(double headline, double baseline) {

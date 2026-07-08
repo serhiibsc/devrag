@@ -21,8 +21,8 @@ public final class EvalMetrics {
         if (golden.isEmpty() || k <= 0) {
             return 0.0;
         }
-        LinkedHashSet<String> topKDistinct = new LinkedHashSet<>();
-        for (String file : rankedFiles) {
+        var topKDistinct = new LinkedHashSet<String>();
+        for (var file : rankedFiles) {
             topKDistinct.add(file);
             if (topKDistinct.size() >= k) {
                 break;

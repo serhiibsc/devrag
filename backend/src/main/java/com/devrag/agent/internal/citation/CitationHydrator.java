@@ -6,7 +6,6 @@ import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.common.Citation;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -53,10 +52,10 @@ public class CitationHydrator {
                         idx -> {
                             var doc = documents.get(idx - 1);
                             var meta = doc.getMetadata();
-                            Integer ftln = ftln(meta.get("ftln_start"));
-                            String title =
+                            var ftln = ftln(meta.get("ftln_start"));
+                            var title =
                                     (String) meta.getOrDefault("title", "Quarkus Documentation");
-                            Links links =
+                            var links =
                                     links(
                                             (String) meta.getOrDefault("source", ""),
                                             answer,
@@ -87,8 +86,12 @@ public class CitationHydrator {
      * TextFragment.Match}) to its exact line via the chunk's {@code line_index}, and build a native
      * {@code #line-<quoted-line>} anchor — "Exact match" — with the stored {@code #line-<head>}
      * anchor as "Speech start". The offset→line lookup only aligns on the speech's first chunk;
-     * absent an index (or on a later chunk) it falls back to the single speech anchor. <b>Quarkus</b>:
-     * one combined link — GitHub's {@code #section} anchor coexists with a text fragment fine.
+     * absent an index (or on a later chunk) it falls back to the single speech anchor.
+     * <b>Quarkus</b>: one link carrying ONLY the text fragment — a stored {@code #section} anchor
+     * is dropped when a fragment exists, because two scroll targets make the page hop (GitHub's SPA
+     * re-scrolls to the anchor while the browser scrolls to the highlight). Weak-overlap citations
+     * keep the stored anchor as the fallback, as do multi-line code-listing overlaps whose
+     * cross-line fragment terms hop on GitHub's rendered blob.
      */
     private static Links links(
             String source,
@@ -100,7 +103,7 @@ public class CitationHydrator {
         if (source.isEmpty() || chunkText == null) {
             return new Links(source, null);
         }
-        TextFragment.Match m = TextFragment.match(answer, chunkText);
+        var m = TextFragment.match(answer, chunkText);
         if (m == null) {
             return new Links(source, null); // weak overlap → just the stored anchor
         }
@@ -114,22 +117,29 @@ public class CitationHydrator {
             if (quoteLoc == null) {
                 return new Links(source, null); // no line index (or a later chunk) → speech anchor
             }
-            String exact = stripFragment(source) + "#line-" + quoteLoc;
+            var exact = stripFragment(source) + "#line-" + quoteLoc;
             // Quote on the speech's first line → exact == source → a single link.
             return exact.equals(source) ? new Links(exact, null) : new Links(exact, source);
         }
-        // Quarkus: one combined link — GitHub's #section anchor coexists with the fragment.
-        String sep = source.contains("#") ? "" : "#";
-        return new Links(source + sep + m.directive(), null);
+        // Quarkus: text fragment only — a stored #section anchor would compete with the fragment's
+        // scroll and make the page hop; the anchor survives only on weak-overlap citations above.
+        // A multi-line directive (encoded %0A) means the overlap ran into a rendered <pre> code
+        // listing whose cross-line terms hop on GitHub's blob — keep the stable #section anchor.
+        if (m.directive().contains("%0A")) {
+            return new Links(source, null);
+        }
+        return new Links(stripFragment(source) + "#" + m.directive(), null);
     }
 
-    /** Floor-lookup: the locator of the last {@code off:a.s.l} entry whose offset ≤ {@code offset}. */
+    /**
+     * Floor-lookup: the locator of the last {@code off:a.s.l} entry whose offset ≤ {@code offset}.
+     */
     private static @Nullable String lineOf(@Nullable String lineIndex, int offset) {
         if (lineIndex == null || lineIndex.isEmpty()) {
             return null;
         }
         String best = null;
-        for (String pair : lineIndex.split(";")) {
+        for (var pair : lineIndex.split(";")) {
             int colon = pair.indexOf(':');
             if (colon < 0) {
                 continue;
@@ -174,7 +184,7 @@ public class CitationHydrator {
      * 3)"}.
      */
     private static String humanizeActScene(String title) {
-        Matcher actScene = ACT_SCENE.matcher(title);
+        var actScene = ACT_SCENE.matcher(title);
         if (actScene.find()) {
             return title.substring(0, actScene.start())
                     + "(Act "
@@ -183,7 +193,7 @@ public class CitationHydrator {
                     + actScene.group(2)
                     + ")";
         }
-        Matcher actOnly = ACT_ONLY.matcher(title);
+        var actOnly = ACT_ONLY.matcher(title);
         if (actOnly.find()) {
             return title.substring(0, actOnly.start()) + "(Act " + actOnly.group(1) + ")";
         }
@@ -194,8 +204,15 @@ public class CitationHydrator {
         if (text == null) {
             return "";
         }
-        return text.length() <= snippetMaxChars
-                ? text
-                : text.substring(0, snippetMaxChars) + "... (truncated)";
+        // Drop leading whitespace + stray stage-direction punctuation (e.g. a leading ", aside")
+        // so a snippet never opens on a comma; if it still begins mid-sentence, lead with an
+        // ellipsis.
+        var s = text.strip().replaceFirst("^[\\s\\p{Pd},;:.]+", "").strip();
+        if (!s.isEmpty() && Character.isLowerCase(s.charAt(0))) {
+            s = "…" + s;
+        }
+        return s.length() <= snippetMaxChars
+                ? s
+                : s.substring(0, snippetMaxChars) + "... (truncated)";
     }
 }

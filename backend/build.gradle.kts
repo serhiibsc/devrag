@@ -7,19 +7,15 @@ springBoot {
     mainClass.set("com.devrag.DevRagApplication")
 }
 
-// JRuby's LoadService cannot resolve the bundled `asciidoctor` gem (or its own stdlib) from 
-// Spring Boot's nested BOOT-INF/lib/*.jar — a gem file
-// inside a jar-in-a-jar is not a path JRuby can open. `requiresUnpack` marks these jars so the Boot
-// launcher extracts them to a temp dir at startup, giving JRuby real files on disk (single-level
-// jar URLs it can read). Only the produce/consume ingestion profiles instantiate asciidoctorj
-// (AsciiDocLoader is @Profile({"produce","consume"})), so the serving image never pays this cost.
+// JRuby can't load the bundled asciidoctor gem from Spring Boot's nested BOOT-INF/lib/*.jar (a gem
+// inside a jar-in-a-jar isn't a path it can open). requiresUnpack extracts these to a temp dir at
+// startup so JRuby sees real files. Only the produce/consume ingest profiles touch asciidoctorj.
 tasks.bootJar {
     requiresUnpack("**/asciidoctorj-*.jar", "**/jruby-base-*.jar", "**/jruby-stdlib-*.jar")
 }
 
-// Ship only the executable bootJar. Disabling the plain library jar keeps build/libs to a single
-// artifact, so the runtime image's `COPY backend/build/libs/*.jar` resolves unambiguously after a
-// full `gradle build` (which otherwise emits both bootJar and the plain jar).
+// Ship only the executable bootJar; disabling the plain jar keeps build/libs to one artifact so the
+// image's `COPY backend/build/libs/*.jar` resolves unambiguously.
 tasks.named("jar") { enabled = false }
 
 dependencies {
@@ -69,6 +65,7 @@ dependencies {
 
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)
+    annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 

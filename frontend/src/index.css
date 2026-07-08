@@ -30,27 +30,81 @@
   animation: devrag-fade-in 0.18s ease-out;
 }
 
+/* Fast, dependency-free tooltip — put the text in data-tip. Replaces the native title,
+   whose ~1s show delay can't be tuned. */
+[data-tip] {
+  position: relative;
+}
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  white-space: nowrap;
+  border-radius: 0.5rem;
+  background: #334155;
+  padding: 0.3rem 0.55rem;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #f8fafc;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out 100ms;
+}
+[data-tip]:hover::after {
+  opacity: 1;
+}
+
+@keyframes devrag-shimmer {
+  from {
+    background-position: 200% center;
+  }
+  to {
+    background-position: -200% center;
+  }
+}
+
+/* "Searching the corpus…" placeholder: the phrase itself carries the theme gradient,
+   swept across the text while retrieval runs. The 3-stop image (from → to → from) at
+   200% width tiles seamlessly as the position loops. */
+.animate-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--accent-from),
+    var(--accent-to),
+    var(--accent-from)
+  );
+  background-size: 200% auto;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: devrag-shimmer 2.5s linear infinite;
+}
+
 /* Corpus accent theme — the highlight color follows the corpus dropdown.
    Set via data-corpus on the chat root; every accent below reads var(--accent*). */
 :root,
 [data-corpus='quarkus'] {
-  --accent: #4f46e5;        /* indigo-600  — Quarkus (the original violet-ish) */
-  --accent-strong: #4338ca; /* indigo-700 */
-  --accent-from: #6366f1;   /* indigo-500 */
-  --accent-to: #7c3aed;     /* violet-600 */
-  --accent-soft: #e0e7ff;   /* indigo-100 */
+  --accent: #4f46e5;        
+  --accent-strong: #4338ca; 
+  --accent-from: #6366f1;   
+  --accent-to: #7c3aed;     
+  --accent-soft: #e0e7ff;   
 }
 [data-corpus='drama'] {
-  --accent: #ea580c;        /* orange-600 — Shakespeare (yellow-ish) */
-  --accent-strong: #c2410c; /* orange-700 */
-  --accent-from: #fbbf24;   /* amber-400 */
-  --accent-to: #ea580c;     /* orange-600 */
-  --accent-soft: #ffedd5;   /* orange-100 */
+  --accent: #ea580c;        
+  --accent-strong: #c2410c; 
+  --accent-from: #fbbf24;   
+  --accent-to: #ea580c;     
+  --accent-soft: #ffedd5;  
 }
 [data-corpus='auto'] {
-  --accent: #059669;        /* emerald-600 — Auto (greenish) */
-  --accent-strong: #047857; /* emerald-700 */
-  --accent-from: #34d399;   /* emerald-400 */
-  --accent-to: #0d9488;     /* teal-600 */
-  --accent-soft: #d1fae5;   /* emerald-100 */
+  --accent: #059669;        
+  --accent-strong: #047857; 
+  --accent-from: #34d399;   
+  --accent-to: #0d9488;     
+  --accent-soft: #d1fae5;  
 }

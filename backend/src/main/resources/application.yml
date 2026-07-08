@@ -8,11 +8,10 @@ spring:
     group:
       ingest: "produce,consume"
   autoconfigure:
-    # Durable chat memory (ADR-016) is cloud-only. Hard-exclude the Redis chat-memory autoconfig
-    # everywhere by default so its RedisChatMemoryRepository never coexists with the in-memory repo
-    # (its bean conditions key on the concrete type, not the ChatMemoryRepository interface, so a
-    # bean condition alone would not suppress it). The `cloud` profile re-enables it (override to
-    # an empty list). Deterministic + GA-proof: independent of the starter's internal conditions.
+    # Durable chat memory (ADR-016) is cloud-only. Hard-exclude the Redis chat-memory autoconfig by
+    # default so its RedisChatMemoryRepository never coexists with the in-memory repo (its conditions
+    # key on the concrete type, not the ChatMemoryRepository interface). The `cloud` profile re-enables
+    # it (override to an empty list) — deterministic, independent of the starter's internal conditions.
     exclude:
       - org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration
   ai:
@@ -74,11 +73,38 @@ ingest:
   # Which CorpusSource a produce run ingests (by corpusId). One run = one corpus → its own
   # collection (ADR-003). Override per run, e.g. --ingest.corpus=drama.
   corpus: quarkus
+  hybrid:
+    # Hybrid (dense + BM25 sparse) ingest — ADR-017 D3. When true, VectorStoreWriter routes to the
+    # raw-client named-vector upsert; the run MUST also override collection-name to the blue-green
+    # devrag_<corpus>_<dim>_h collection and set spring.ai.vectorstore.qdrant.initialize-schema=false
+    # (see RUNBOOK). Serving flips separately via app.rag.hybrid.corpora.
+    enabled: false
 
 app:
   rag:
-    top-k: 5
+    # 8 (was 5): matches the Shakespeare eval's retrieval depth and the router's "specific" bucket —
+    # 5 starves low-recall archaic verse, and search_docs binds this directly (ADR-017 D3).
+    top-k: 8
+    # Cosine floor for DENSE retrieval only (OpenAI-calibrated). Hybrid corpora ignore it: Qdrant
+    # RRF fusion returns rank-based scores, not cosine in [0,1], so hybrid is top-K-cut only.
     similarity-threshold: 0.5
+    hybrid:
+      # Corpora served hybrid (dense + BM25 sparse, server-side RRF) from their blue-green
+      # devrag_<corpus>_<dim>_h collection — the serving flip after re-ingest + validate
+      # (ADR-017 D3). E.g. [drama]. Empty = all corpora stay on the dense Spring AI path.
+      corpora: []
+      # Candidate depth of each prefetch leg (dense / sparse) before RRF fusion.
+      prefetch-limit: 50
+      # Retrieval-depth floor for hybrid corpora. Measured (drama, 2026-07-08): RRF fusion trades
+      # head precision for tail recall — hybrid recall@8 71% < dense 79%, but @12 89% / @16 95%
+      # break the dense ceiling. Smaller caller topKs are raised to this; larger pass through.
+      min-top-k: 12
+    router:
+      top-k:
+        # "Specific" lookups get a narrower topK than "broad" (10) for precision, but 3 was tuned
+        # before the drama corpus and starves low-recall archaic verse — filtered drama recall is
+        # ~79%@8 vs far less @3 (DRILLS). 8 matches the Shakespeare eval's retrieval depth.
+        specific: 8
     contextualize:
       # Condense-question: rewrite a follow-up into a standalone query before retrieval so
       # multi-turn anaphora ("how do I disable them?") retrieves correctly. No-op on the first turn

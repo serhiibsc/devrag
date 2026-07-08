@@ -26,7 +26,7 @@ public final class ShakespeareMetrics {
         if (citedFtln == null || quote == null || quote.isBlank()) {
             return false;
         }
-        String speech = index.speechOf(play, citedFtln);
+        var speech = index.speechOf(play, citedFtln);
         return speech != null && contains(speech, quote);
     }
 
@@ -36,7 +36,7 @@ public final class ShakespeareMetrics {
         if (quote == null || quote.isBlank()) {
             return false;
         }
-        String speech = index.speechOf(play, goldenFtln);
+        var speech = index.speechOf(play, goldenFtln);
         return speech != null && contains(speech, quote);
     }
 
@@ -56,7 +56,7 @@ public final class ShakespeareMetrics {
     }
 
     static boolean contains(String haystack, String needle) {
-        String n = words(needle);
+        var n = words(needle);
         return !n.isBlank() && words(haystack).contains(n);
     }
 

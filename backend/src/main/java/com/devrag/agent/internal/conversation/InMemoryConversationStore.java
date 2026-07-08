@@ -71,7 +71,7 @@ class InMemoryConversationStore implements ConversationStore {
 
     @Override
     public boolean owns(String browserId, String conversationId) {
-        Entry e = byConversation.get(conversationId);
+        var e = byConversation.get(conversationId);
         return e != null && e.browserId().equals(browserId);
     }
 
@@ -94,7 +94,7 @@ class InMemoryConversationStore implements ConversationStore {
 
     @Override
     public List<List<Citation>> citations(String conversationId) {
-        List<List<Citation>> turns = citationsByConversation.get(conversationId);
+        var turns = citationsByConversation.get(conversationId);
         return turns == null ? List.of() : List.copyOf(turns);
     }
 }

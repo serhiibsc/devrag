@@ -13,31 +13,34 @@ class BoundedVirtualThreadExecutorTest {
     @Test
     void capsConcurrentlyRunningTasks() throws InterruptedException {
         int cap = 2;
-        var exec = new BoundedVirtualThreadExecutor(cap);
-        AtomicInteger running = new AtomicInteger();
-        AtomicInteger maxObserved = new AtomicInteger();
-        CountDownLatch done = new CountDownLatch(12);
+        var running = new AtomicInteger();
+        var maxObserved = new AtomicInteger();
+        var done = new CountDownLatch(12);
 
-        for (int i = 0; i < 12; i++) {
-            exec.execute(
-                    () -> {
-                        int now = running.incrementAndGet();
-                        maxObserved.accumulateAndGet(now, Math::max);
-                        try {
-                            Thread.sleep(20); // hold the permit so overlap is forced
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        } finally {
-                            running.decrementAndGet();
-                            done.countDown();
-                        }
-                    });
+        // try-with-resources: ExecutorService is AutoCloseable, so the pool is shut down even
+        // when an assertion fails mid-test.
+        try (var exec = new BoundedVirtualThreadExecutor(cap)) {
+            for (int i = 0; i < 12; i++) {
+                exec.execute(
+                        () -> {
+                            int now = running.incrementAndGet();
+                            maxObserved.accumulateAndGet(now, Math::max);
+                            try {
+                                Thread.sleep(20); // hold the permit so overlap is forced
+                            } catch (InterruptedException _) {
+                                Thread.currentThread().interrupt();
+                            } finally {
+                                running.decrementAndGet();
+                                done.countDown();
+                            }
+                        });
+            }
+
+            assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(maxObserved.get()).isLessThanOrEqualTo(cap);
+            exec.shutdown();
+            assertThat(exec.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
         }
-
-        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(maxObserved.get()).isLessThanOrEqualTo(cap);
-        exec.shutdown();
-        assertThat(exec.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test

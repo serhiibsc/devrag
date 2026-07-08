@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.devrag.agent.ConversationMessage;
 import com.devrag.common.Citation;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -45,7 +44,7 @@ class DefaultConversationServiceTest {
                         new AssistantMessage("Hamlet is a prince.\nCITED: [1, 2]"));
         when(chatMemory.findByConversationId(CONV)).thenReturn(mem);
 
-        List<ConversationMessage> out = service.messages(BROWSER, CONV);
+        var out = service.messages(BROWSER, CONV);
 
         assertThat(out).hasSize(2);
         assertThat(out.get(0).role()).isEqualTo("user");
@@ -65,7 +64,7 @@ class DefaultConversationServiceTest {
         when(chatMemory.findByConversationId(CONV))
                 .thenReturn(List.of(new UserMessage("q3"), new AssistantMessage("a3\nCITED: [3]")));
 
-        List<ConversationMessage> out = service.messages(BROWSER, CONV);
+        var out = service.messages(BROWSER, CONV);
 
         assertThat(out.get(1).citations()).extracting(Citation::id).containsExactly(3);
     }

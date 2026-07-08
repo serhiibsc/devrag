@@ -23,48 +23,53 @@ public class RrfFuser {
     static final String RRF_SCORE_METADATA_KEY = "rrf_score";
 
     List<Document> fuse(List<List<Document>> rankedLists, int k, int cap) {
-        if (rankedLists == null || cap <= 0) {
+        if (cap <= 0) {
             return List.of();
         }
+        var ranked = rankByFusedScore(accumulateRrfScores(rankedLists, k));
+        var fused = new ArrayList<Document>(Math.min(cap, ranked.size()));
+        for (var acc : ranked.subList(0, Math.min(cap, ranked.size()))) {
+            fused.add(withRrfScore(acc));
+        }
+        return fused;
+    }
 
-        // Accumulate RRF score per document id, keeping the first-seen Document instance as the
-        // representative. LinkedHashMap preserves first-encounter order for stable tie-breaking.
-        Map<String, Accumulator> byId = new LinkedHashMap<>();
-        for (List<Document> list : rankedLists) {
-            if (list == null) {
-                continue;
-            }
+    /** One accumulator per distinct doc id; each list adds {@code 1/(k + rank)} to its score. */
+    private static Map<String, Accumulator> accumulateRrfScores(
+            List<List<Document>> rankedLists, int k) {
+        var byId = new LinkedHashMap<String, Accumulator>();
+        for (var list : rankedLists) {
             int rank = 1;
-            for (Document doc : list) {
+            for (var doc : list) {
                 double contribution = 1.0 / (k + rank);
                 byId.computeIfAbsent(doc.getId(), id -> new Accumulator(doc)).score += contribution;
                 rank++;
             }
         }
+        return byId;
+    }
 
-        // Sort by fused score desc; LinkedHashMap iteration order breaks ties deterministically
-        // (first-encountered document wins), which a stable sort preserves.
-        List<Accumulator> ranked = new ArrayList<>(byId.values());
+    /**
+     * Fused score descending; the map's insertion order breaks ties deterministically
+     * (first-encountered document wins), which the stable sort preserves.
+     */
+    private static List<Accumulator> rankByFusedScore(Map<String, Accumulator> byId) {
+        var ranked = new ArrayList<Accumulator>(byId.values());
         ranked.sort(Comparator.comparingDouble((Accumulator a) -> a.score).reversed());
+        return ranked;
+    }
 
-        List<Document> fused = new ArrayList<>(Math.min(cap, ranked.size()));
-        for (int i = 0; i < ranked.size() && i < cap; i++) {
-            Accumulator acc = ranked.get(i);
-            Document src = acc.doc;
-            // Copy the metadata into a fresh map before adding rrf_score — Document.mutate() shares
-            // the original metadata reference, so writing through it would leak into the input doc.
-            // Document.score is left as the original similarity score (ADR-014 score policy).
-            Map<String, Object> metadata = new LinkedHashMap<>(src.getMetadata());
-            metadata.put(RRF_SCORE_METADATA_KEY, acc.score);
-            fused.add(
-                    Document.builder()
-                            .id(src.getId())
-                            .text(src.getText())
-                            .metadata(metadata)
-                            .score(src.getScore())
-                            .build());
-        }
-        return fused;
+    /** A fresh Document: original similarity kept as the score, fused score on the metadata. */
+    private static Document withRrfScore(Accumulator acc) {
+        var src = acc.doc;
+        var metadata = new LinkedHashMap<String, Object>(src.getMetadata());
+        metadata.put(RRF_SCORE_METADATA_KEY, acc.score);
+        return Document.builder()
+                .id(src.getId())
+                .text(src.getText())
+                .metadata(metadata)
+                .score(src.getScore())
+                .build();
     }
 
     /** Mutable per-document RRF accumulator. */

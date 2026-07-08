@@ -1,5 +1,6 @@
 package com.devrag.agent;
 
+import com.devrag.agent.internal.Prompts;
 import com.devrag.agent.internal.answer.LlmAnswerParser;
 import com.devrag.agent.internal.answer.RagMetrics;
 import com.devrag.agent.internal.answer.RagPromptBuilder;
@@ -10,8 +11,6 @@ import com.devrag.common.MultihopMetadata;
 import com.devrag.common.QueryRequest;
 import com.devrag.common.QueryResponse;
 import com.devrag.common.ResponseMetadata;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,7 +20,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -65,11 +63,7 @@ public class RagService {
         this.metrics = metrics;
         this.citationHydrator = citationHydrator;
         this.sseStreamer = sseStreamer;
-        // Render the static part of the prompt once, substituting the {format} placeholder with the
-        // parser's JSON schema. String.replace (not PromptTemplate) because the schema text
-        // contains
-        // brace characters that PromptTemplate would misparse.
-        this.systemPrompt = load(systemPromptResource).replace("{format}", parser.format());
+        this.systemPrompt = Prompts.render(systemPromptResource, parser.format());
         this.model = model;
         this.quarkusRef = quarkusRef;
     }
@@ -102,8 +96,8 @@ public class RagService {
         // preserves them onto the response context).
         var built = promptBuilder.build(request, client, systemPrompt);
         var rag = timed(() -> built.spec().call().chatClientResponse());
-        ChatClientResponse clientResponse = rag.value();
-        ChatResponse chatResponse = java.util.Objects.requireNonNull(clientResponse.chatResponse());
+        var clientResponse = rag.value();
+        var chatResponse = java.util.Objects.requireNonNull(clientResponse.chatResponse());
         var documents = extractDocuments(chatResponse);
         var parsed = parser.parse(chatResponse);
         var hydration =
@@ -111,19 +105,19 @@ public class RagService {
                         () ->
                                 citationHydrator.hydrate(
                                         parsed.citedSourceIndices(), documents, parsed.answer()));
-        MultihopMetadata multihop = multihopMetadataOf(clientResponse.context());
+        var multihop = multihopMetadataOf(clientResponse.context());
 
         // Query-path timers (ADR-018). totalMs = the full advised call; retrievalMs is measured in
         // the @Primary retriever and read back here; llmMs is the remainder.
         long totalMs = rag.millis();
         long retrievalMs = retrievalMsOf(clientResponse.context());
         long llmMs = Math.max(0, totalMs - retrievalMs);
-        String routing = routingLabelOf(clientResponse.context());
+        var routing = routingLabelOf(clientResponse.context());
         metrics.recordTotal(totalMs, routing);
         metrics.recordLlm(llmMs, routing);
         var tokens = metrics.recordTokens(chatResponse);
 
-        String queryId = correlationId();
+        var queryId = correlationId();
         log.debug(
                 "answer queryId={} chunks={} citations={} totalMs={} retrievalMs={} llmMs={}"
                         + " hydrationMs={} multihop={}",
@@ -150,7 +144,8 @@ public class RagService {
                         quarkusRefOf(documents),
                         parsed.warnings(),
                         multihop,
-                        built.interpretedQuery()));
+                        built.interpretedQuery(),
+                        built.inferredFilter()));
     }
 
     /** Delimited SSE streaming; delegated to {@link SseAnswerStreamer}. */
@@ -209,17 +204,9 @@ public class RagService {
                 .orElseGet(() -> UUID.randomUUID().toString());
     }
 
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
-    }
-
     private static <T> Timed<T> timed(Supplier<T> action) {
         long start = System.nanoTime();
-        T value = action.get();
+        var value = action.get();
         return new Timed<>(value, (System.nanoTime() - start) / 1_000_000);
     }
 

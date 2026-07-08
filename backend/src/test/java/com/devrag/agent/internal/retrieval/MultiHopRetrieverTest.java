@@ -56,10 +56,10 @@ class MultiHopRetrieverTest {
 
     @Test
     void bypass_whenSubQueriesAbsent() {
-        Query q = queryWith("anything", new HashMap<>());
+        var q = queryWith("anything", new HashMap<>());
         when(inner.retrieve(q)).thenReturn(List.of(doc("a"), doc("b")));
 
-        List<Document> out = retriever().retrieve(q);
+        var out = retriever().retrieve(q);
 
         assertThat(out).extracting(Document::getId).containsExactly("a", "b");
         verify(inner).retrieve(q); // delegated to the single inner call
@@ -67,13 +67,13 @@ class MultiHopRetrieverTest {
 
     @Test
     void bypass_whenMultihopDisabled() {
-        Map<String, Object> ctx = new HashMap<>();
+        var ctx = new HashMap<String, Object>();
         ctx.put(MultihopKeys.CTX_ENABLED, false);
         ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("s1", "s2", "s3"));
-        Query q = queryWith("anything", ctx);
+        var q = queryWith("anything", ctx);
         when(inner.retrieve(q)).thenReturn(List.of(doc("a")));
 
-        List<Document> out = retriever().retrieve(q);
+        var out = retriever().retrieve(q);
 
         assertThat(out).extracting(Document::getId).containsExactly("a");
         verify(inner).retrieve(q);
@@ -81,13 +81,13 @@ class MultiHopRetrieverTest {
 
     @Test
     void bypass_whenSingleSubQuery() {
-        Map<String, Object> ctx = new HashMap<>();
+        var ctx = new HashMap<String, Object>();
         ctx.put(MultihopKeys.CTX_ENABLED, true);
         ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("only one"));
-        Query q = queryWith("anything", ctx);
+        var q = queryWith("anything", ctx);
         when(inner.retrieve(q)).thenReturn(List.of(doc("a")));
 
-        List<Document> out = retriever().retrieve(q);
+        var out = retriever().retrieve(q);
 
         assertThat(out).extracting(Document::getId).containsExactly("a");
         verify(inner).retrieve(q);
@@ -95,11 +95,11 @@ class MultiHopRetrieverTest {
 
     @Test
     void fanOut_threeSubQueries_threeInnerCallsAndFusedResult() {
-        Map<String, Object> ctx = new HashMap<>();
+        var ctx = new HashMap<String, Object>();
         ctx.put(MultihopKeys.CTX_ENABLED, true);
         ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("s1", "s2", "s3"));
         ctx.put(RoutingKeys.CTX_LABEL, "BROAD"); // routing.* must survive onto each sub-query
-        Query q = queryWith("compositional", ctx);
+        var q = queryWith("compositional", ctx);
 
         // Each sub-query returns a distinct ranked list; 'shared' appears in all three.
         when(inner.retrieve(any(Query.class)))
@@ -107,10 +107,10 @@ class MultiHopRetrieverTest {
                 .thenReturn(List.of(doc("b"), doc("shared")))
                 .thenReturn(List.of(doc("c"), doc("shared")));
 
-        List<Document> out = retriever().retrieve(q);
+        var out = retriever().retrieve(q);
 
         // 3 fan-out calls.
-        ArgumentCaptor<Query> captor = ArgumentCaptor.forClass(Query.class);
+        var captor = ArgumentCaptor.forClass(Query.class);
         verify(inner, org.mockito.Mockito.times(3)).retrieve(captor.capture());
 
         // 'shared' (in all 3 lists) fuses to the top.
@@ -141,13 +141,13 @@ class MultiHopRetrieverTest {
 
     @Test
     void fanOut_allSubQueriesEmpty_returnsEmptyFusedList() {
-        Map<String, Object> ctx = new HashMap<>();
+        var ctx = new HashMap<String, Object>();
         ctx.put(MultihopKeys.CTX_ENABLED, true);
         ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("s1", "s2"));
-        Query q = queryWith("compositional", ctx);
+        var q = queryWith("compositional", ctx);
         when(inner.retrieve(any(Query.class))).thenReturn(List.of());
 
-        List<Document> out = retriever().retrieve(q);
+        var out = retriever().retrieve(q);
 
         assertThat(out).isEmpty();
         verify(inner, org.mockito.Mockito.times(2)).retrieve(any(Query.class));
@@ -157,11 +157,11 @@ class MultiHopRetrieverTest {
 
     @Test
     void fanOut_doesNotMutateOriginalQueryRoutingTopK() {
-        Map<String, Object> ctx = new HashMap<>();
+        var ctx = new HashMap<String, Object>();
         ctx.put(MultihopKeys.CTX_ENABLED, true);
         ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("s1", "s2"));
         ctx.put(RoutingKeys.CTX_TOP_K, 99); // original request topK
-        Query q = queryWith("compositional", ctx);
+        var q = queryWith("compositional", ctx);
         when(inner.retrieve(any(Query.class))).thenReturn(List.of(doc("a")));
 
         retriever().retrieve(q);

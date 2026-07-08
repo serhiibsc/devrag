@@ -5,10 +5,9 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Browser-scoped conversation management for the chat sidebar — the cloud-safe counterpart to the
- * unauthenticated, cross-session {@code AdminConversationController} (which stays
- * {@code @Profile("!cloud")}). Every operation is keyed by an opaque {@code browserId} (minted in
- * the browser's localStorage) so one browser can only ever see or mutate its own conversations.
+ * Browser-scoped conversation management for the chat sidebar. Every operation is keyed by an
+ * opaque {@code browserId} (minted in the browser's localStorage) so one browser can only ever see
+ * or mutate its own conversations.
  *
  * <p>Scoping note: {@code browserId} is a guessable client-supplied id, not authentication — it is
  * a deliberate "public demo, per-browser isolation" posture (ADR-017), not real multi-tenancy. Real

@@ -16,10 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Browser-scoped conversation sidebar surface — the cloud-safe REST API the React sidebar reads
- * (list / reopen / delete). Distinct from {@code AdminConversationController}, which is
- * {@code @Profile("!cloud")}, unauthenticated, and cross-session (it would expose <em>every</em>
- * browser's chats): this controller is profile-agnostic and every call is scoped by the {@code
- * X-Browser-Id} header, so a browser only sees its own conversations.
+ * (list / reopen / delete). Every call is scoped by the {@code X-Browser-Id} header, so a browser
+ * only sees its own conversations.
  *
  * <p>{@code X-Browser-Id} is a guessable client id, not authentication — a deliberate "public demo,
  * per-browser isolation" posture (ADR-017), not real multi-tenancy.

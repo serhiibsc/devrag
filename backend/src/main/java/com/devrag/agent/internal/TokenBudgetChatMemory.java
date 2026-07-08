@@ -63,7 +63,7 @@ class TokenBudgetChatMemory implements ChatMemory {
     }
 
     private static int estimateTokens(Message message) {
-        String text = message.getText();
+        var text = message.getText();
         return text == null || text.isEmpty()
                 ? 0
                 : (text.length() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;

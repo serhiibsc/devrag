@@ -1,20 +1,12 @@
-# Runtime-only image. The bootJar is built BEFORE Docker by the CI/deploy Gradle step — with a warm
-# dependency + build cache (gradle/actions/setup-gradle) — instead of re-running Gradle from scratch
-# inside the image on every build. That split is the ~7-min → <1-min pipeline win: Docker now only
-# copies the jar and trains CDS.
-#
-# Build context = repo root. Expects backend/build/libs/<bootjar>.jar to already exist — run
-# `./gradlew :backend:bootJar` first. The plain library jar is disabled (backend/build.gradle.kts),
-# so exactly one jar matches the glob. See .dockerignore (whitelists just the jar).
+# Runtime-only image: the bootJar is built by the CI/deploy Gradle step BEFORE Docker (warm caches),
+# not rebuilt inside the image — the ~7-min → <1-min pipeline win. Build context = repo root; expects
+# a single backend/build/libs/*.jar (`./gradlew :backend:bootJar`; .dockerignore whitelists just it).
 
-# Stage 1: CDS training run — boots the context once and exits at onRefresh, archiving loaded
-# classes into app.jsa for faster JVM cold starts on Cloud Run. Operates on the prebuilt jar — no
-# Gradle here. The default profile alone won't boot cleanly, which would archive almost nothing, so
-# we neutralise the three build-time-only blockers: pin ONE embedding provider (the default profile
-# autoconfigures Ollama + OpenAI → ambiguous EmbeddingModel), skip the @PostConstruct embed-dim
-# probe (it calls the embedding API), and exclude Kafka autoconfig (it dials a broker). These -D
-# flags are training-only — runtime is unaffected and the cloud profile already pins
-# embedding=openai. `|| true` keeps the build resilient; the archive is written at JVM exit.
+# Stage 1: CDS training — boot the context once, exit at onRefresh, archive loaded classes into
+# app.jsa for faster Cloud Run cold starts. The default profile can't boot cleanly here, so neutralise
+# three build-time-only blockers (runtime unaffected): pin one embedding provider (default
+# autoconfigures Ollama + OpenAI → ambiguous), skip the @PostConstruct embed-dim probe (calls the
+# API), exclude Kafka autoconfig (dials a broker). `|| true` — the archive is written at JVM exit.
 FROM eclipse-temurin:25-jre AS cds
 WORKDIR /app
 COPY backend/build/libs/*.jar app.jar

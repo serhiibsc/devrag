@@ -22,4 +22,8 @@ public record ResponseMetadata(
         // when nothing was rewritten (first turn / session-less / already standalone). Surfaced so
         // a
         // client can show "Interpreted as …"; omitted from JSON when null.
-        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String interpretedQuery) {}
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String interpretedQuery,
+        // A display label for a drama speaker/act/scene filter inferred from the query (e.g.
+        // "HAMLET"), or null when none was inferred / an explicit filter was supplied. Surfaced so
+        // the client can show a "Searching …'s speeches" chip; omitted from JSON when null.
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String inferredFilter) {}

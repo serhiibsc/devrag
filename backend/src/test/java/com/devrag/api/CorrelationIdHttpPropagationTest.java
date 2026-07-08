@@ -70,7 +70,7 @@ class CorrelationIdHttpPropagationTest {
                         .andExpect(status().isOk())
                         .andReturn();
 
-        String id = result.getResponse().getHeader("X-Correlation-Id");
+        var id = result.getResponse().getHeader("X-Correlation-Id");
         assertThat(id)
                 .isNotBlank()
                 .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -91,6 +91,16 @@ class CorrelationIdHttpPropagationTest {
                 "answer",
                 List.of(),
                 new ResponseMetadata(
-                        "claude-sonnet-4-6", 0, 10L, 200L, 0, 0, "3.36.0", List.of(), null, null));
+                        "claude-sonnet-4-6",
+                        0,
+                        10L,
+                        200L,
+                        0,
+                        0,
+                        "3.36.0",
+                        List.of(),
+                        null,
+                        null,
+                        null));
     }
 }

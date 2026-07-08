@@ -28,13 +28,15 @@ export function MessageInput({ disabled, corpus, onSend }: Props) {
   }
 
   return (
-    <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
+    // Borderless: the composer card in Chat's footer draws the border and focus ring.
+    <div className="flex items-end gap-2">
+      {/* The textarea stays editable while an answer streams (compose your next question); only
+          the send button is blocked until the stream completes. */}
       <textarea
         className="flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] placeholder:text-slate-400 focus:outline-none"
         rows={2}
         placeholder={corpusCopy(corpus).placeholder}
         value={value}
-        disabled={disabled}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={onKeyDown}
       />

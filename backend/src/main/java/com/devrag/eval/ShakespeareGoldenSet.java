@@ -29,9 +29,9 @@ public final class ShakespeareGoldenSet {
 
     /** Walk up from the working directory to find a repo-relative path; throws if absent. */
     public static Path locate(String relativePath) {
-        Path start = Path.of("").toAbsolutePath();
+        var start = Path.of("").toAbsolutePath();
         for (Path p = start; p != null; p = p.getParent()) {
-            Path candidate = p.resolve(relativePath);
+            var candidate = p.resolve(relativePath);
             if (Files.exists(candidate)) {
                 return candidate;
             }

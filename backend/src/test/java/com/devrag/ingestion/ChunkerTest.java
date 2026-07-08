@@ -125,7 +125,7 @@ class ChunkerTest {
                 .allSatisfy(
                         c -> assertThat(c.getMetadata()).containsEntry("file_path", "cors.adoc"));
         // point id is deterministic from file_path:chunk_index — unchanged by sectioning (#10).
-        String expectedId =
+        var expectedId =
                 UUID.nameUUIDFromBytes("cors.adoc:1".getBytes(StandardCharsets.UTF_8)).toString();
         assertThat(chunks.get(1).getId()).isEqualTo(expectedId);
 

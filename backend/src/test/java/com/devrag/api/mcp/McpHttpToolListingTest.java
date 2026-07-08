@@ -9,7 +9,6 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
@@ -80,10 +79,10 @@ class McpHttpToolListingTest {
 
     @Test
     void listsBothTools() throws Exception {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-        URI endpoint = URI.create("http://localhost:" + port + "/mcp");
+        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        var endpoint = URI.create("http://localhost:" + port + "/mcp");
 
-        HttpResponse<String> init =
+        var init =
                 http.send(
                         mcpRequest(
                                 endpoint,
@@ -95,12 +94,12 @@ class McpHttpToolListingTest {
                         HttpResponse.BodyHandlers.ofString());
 
         assertThat(init.statusCode()).isEqualTo(200);
-        String sessionId =
+        var sessionId =
                 init.headers()
                         .firstValue("mcp-session-id")
                         .orElseThrow(() -> new AssertionError("no Mcp-Session-Id header"));
 
-        HttpResponse<String> list =
+        var list =
                 http.send(
                         mcpRequest(
                                 endpoint,
@@ -113,7 +112,7 @@ class McpHttpToolListingTest {
     }
 
     private static HttpRequest mcpRequest(URI endpoint, String sessionId, String body) {
-        HttpRequest.Builder b =
+        var b =
                 HttpRequest.newBuilder(endpoint)
                         .timeout(Duration.ofSeconds(30))
                         .header("Content-Type", "application/json")
@@ -131,8 +130,8 @@ class McpHttpToolListingTest {
      * yields exactly the registered tool names — not text from descriptions.
      */
     private static Set<String> toolNames(String sseBody) {
-        Set<String> names = new LinkedHashSet<>();
-        Matcher m = NAME.matcher(sseBody);
+        var names = new LinkedHashSet<String>();
+        var m = NAME.matcher(sseBody);
         while (m.find()) {
             names.add(m.group(1));
         }

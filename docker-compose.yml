@@ -75,10 +75,10 @@ services:
       - |
         ollama pull all-minilm
 
-  # Local Redis for parity with the cloud Memorystore. `redis-stack-server` (not vanilla redis) so it
-  # also speaks RediSearch FT.* — the commands RedisChatMemoryRepository needs if the `local` profile
-  # is ever flipped to durable memory (same image as RedisChatMemoryRepositoryTest). At minimum it
-  # backs the spring-data-redis health indicator on localhost:6379 so /actuator/health is honest.
+
+  # Local Redis (redis-stack-server, not vanilla);
+  # for Memorystore parity and RediSearch FT.* support (needed by RedisChatMemoryRepository);
+  # also backs spring-data-redis health on localhost:6379 so /actuator/health is accurate.
   redis:
     image: redis/redis-stack-server:latest
     ports:

@@ -34,8 +34,8 @@ public class EvalQuestionLoader {
      * <em>warns</em> on misses — a cheap typo guard (a stray id silently yields zero Recall).
      */
     public List<EvalQuestion> load(Path file, Set<String> knownFilePaths) {
-        List<EvalQuestion> questions = load(file);
-        List<String> unknown = unknownSourceIds(questions, knownFilePaths);
+        var questions = load(file);
+        var unknown = unknownSourceIds(questions, knownFilePaths);
         if (!unknown.isEmpty()) {
             log.warn(
                     "Golden set references {} source id(s) absent from the corpus — Recall is"
@@ -60,7 +60,7 @@ public class EvalQuestionLoader {
         if (questions.isEmpty()) {
             throw new IllegalStateException("Golden set is empty: " + file);
         }
-        for (EvalQuestion q : questions) {
+        for (var q : questions) {
             if (q.question() == null || q.question().isBlank()) {
                 throw new IllegalStateException(
                         "Golden set has a question with blank text: " + file);

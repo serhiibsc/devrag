@@ -55,17 +55,106 @@ A second public corpus validates the D8.1 seam once more — a genuinely differe
   - **Grounding vs correctness are different axes.** *citation-acc* (cited a real speech containing its quote — anti-fabrication) can exceed golden-recall and is solved by RAG. *cited-golden* (the exact expected speech — correctness) is **retrieval-bound** (~76%, ceiling = recall 79%). The next lever for correctness is **hybrid BM25 + vector** (parked D3): a lexical match on rare tokens ("Frailty", "dagger") catches semantic misses. Prompt/topK tuning is exhausted; recall is the bound.
   - **The expensive model buys grounding, not correctness.** Opus + RAG hits **100% citation-acc / 100% quote-real** (never fabricates) but the **same 76% cited-golden** as Haiku — at **~6× the cost**. Correctness is recall-bound, and the cheap model already saturates it: you need *better retrieval*, not a bigger answer model.
 
-### Parked (D3)
-Hybrid vector + BM25 (Qdrant native) and cross-source loaders. Tracked in the deferred list.
+### D3 — Hybrid retrieval: dense + BM25 sparse with Qdrant server-side RRF — **Accepted 2026-07-08** (was Parked)
+
+**Problem (two symptoms, one root cause — dense-only under-retrieval).** (a) MCP `search_docs`
+returned `[]` on exact-quote queries ("to thine own self be true"): the OpenAI-calibrated `0.5`
+cosine floor filters out bge-m3 drama scores that legitimately sit below it. (b) Drama
+*cited-golden* (~76%) is capped by the ~79%@8 retrieval-recall ceiling (D12.6 findings above) —
+correctness is recall-bound, not model-bound. A per-corpus threshold knob would paper over (a) and
+do nothing for (b); hybrid lexical+semantic retrieval is the root-cause fix for both.
+
+**Decision.** Per-corpus **hybrid collections** `devrag_<corpus>_<dim>_h` (`CollectionNaming.hybrid`
+— uniform naming, no legacy Quarkus exception on its hybrid cutover) carrying **named vectors**:
+`dense` (cosine, same embedding text — `Document.getText()` — as the Spring AI path) + `sparse`
+with **server-side `Modifier.Idf`**. The client emits a stateless `{tokenHash(u32) →
+termFrequency}` bag (`common.sparse.SparseVectorEncoder`: `Locale.ROOT` lowercase → Unicode
+letter/digit tokens → FNV-1a 32 over UTF-8) — **no corpus statistics, no two-pass ingest, no ONNX
+model**; Qdrant supplies the BM25 document-frequency half. One query = two filtered prefetch legs
+(`dense`, `sparse`, each `app.rag.hybrid.prefetch-limit` deep) fused **server-side with RRF**,
+top-K cut only.
+
+- **Ingest:** `VectorStoreWriter` stays the single write facade; `ingest.hybrid.enabled=true`
+  routes it to `HybridUpsertWriter` — raw `upsertAsync` with the same deterministic point ids, the
+  FULL payload (every metadata key + `doc_content`, byte-parity with Spring AI locked by
+  `PayloadCodec` + `PayloadCodecParityTest`), so the `content_hash` idempotence pre-check works
+  unchanged. A `@PostConstruct` guard requires the `_h` collection name and ensures the schema
+  (failing loudly if `initialize-schema` mis-created a dense-only collection).
+- **Retrieval:** `QdrantRetrievalService` branches per corpus on `app.rag.hybrid.corpora` — the
+  serving flip. Hybrid corpora go through the raw Query API with a raw `Common.Filter` (same
+  semantics as the dense `FilterExpressionBuilder` path: `character` match-any, scalar keyword EQ,
+  AND-combined) and keep auto-relax (D12.3).
+- **Threshold semantics change (deliberate):** RRF scores are rank-based ordinals, NOT cosine in
+  [0,1] — `app.rag.similarity-threshold` does not apply to hybrid corpora; top-K is the only cut.
+  This is the direct `search_docs` fix. The floor still gates dense corpora.
+- **RRF, not DBSF:** rank-based fusion is score-scale-agnostic (cosine vs IDF-weighted dot need no
+  normalization) and matches the existing multi-hop mental model. DBSF stays a parked config
+  switch. App-side `RrfFuser` is unchanged — it fuses ACROSS multi-hop sub-queries; Qdrant fuses
+  WITHIN one call; they stack.
+- **Migration is blue-green:** re-ingest into `_h` → validate (recall diagnostic + manual
+  `search_docs`) → flip `app.rag.hybrid.corpora` → retire the old collection. Live collections are
+  never touched; downtime ≈ 0; storage transiently doubles. Drama first (worst recall, 7 files),
+  then Quarkus, then cloud. Determinism contract: ingest and query MUST share
+  `SparseVectorEncoder` byte-for-byte (divergence silently zeroes the sparse arm —
+  `SparseVectorEncoderTest` pins the hash).
+
+**Trade-offs accepted.**
+- **Spring AI bypass on hybrid corpora** (its `QdrantVectorStore` is single-unnamed-dense-vector
+  only, write and read): the raw `io.qdrant:client` surface on both paths — invariant 9 is amended
+  (facade unchanged, internals branch), invariant 15 is untouched, embedding-provider swappability
+  (invariant 2) is preserved (`EmbeddingModel` only).
+- **Qdrant coupling:** server-side RRF + `Modifier.Idf` require Qdrant ≥ 1.10 (local pin v1.18;
+  **verify the managed cloud cluster version before the cloud flip** — it is unpinned).
+- **Re-ingest cost:** local corpora are free (Ollama bge-m3); the cloud re-ingest is ~$0.1 of
+  OpenAI embeddings (~15k chunks). Query adds a second prefetch leg + fusion (mild latency) and
+  sparse tokenization (negligible).
+- **TF-only client vectors:** without corpus stats there is no BM25 length normalization /
+  saturation — effectively TF×IDF. Acceptable for short, length-uniform speech/doc chunks; a
+  length-normalized upgrade would require re-ingesting `_h`.
+
+**Eval addenda (folded from the 2026-07-07 run review).** Arm prices are Anthropic **list** prices
+(verified 2026-07-08); Sonnet 5's intro $2/$10 promo (through 2026-08-31) is deliberately ignored —
+list prices don't drift. The Fable rows (0/38, 15/38 answered) are **output-parse artifacts**, not
+capability — Fable narrates around the JSON envelope; they stay excluded from README claims until
+the arm uses constrained/structured output. No Sonnet-5+RAG / Ollama-answer / OpenAI-answer arms:
+Haiku+RAG already saturates the recall ceiling, so extra answer arms add cost, not insight —
+re-test "cheap model saturates recall" only after the hybrid ceiling lands (this decision).
+OpenAI's role stays embeddings-only. Opus4.8+RAG ≠ 100% cited-golden for the same recall-bound
+reason — the motivation for this decision.
+
+**Verification.** `ShakespeareEvalTest.retrievalRecallDiagnostic` now reports **dense vs hybrid**
+recall@{8,20,40} side by side through the production retrieval path; `-Deval.hybrid=true` re-runs
+the citation arms against `_h`. Expected: filtered recall and cited-golden move past the 79%
+ceiling (lexical match on rare archaic tokens — "Frailty", "dagger" — catches semantic misses).
+Results: `docs/experiments/hybrid-comparison-2026-07-08.md`.
+
+**Measured (local drama, 2026-07-08) — and the amendment it forced.** Hybrid trades head
+precision for tail recall: recall@8 **71% vs dense 79%** (RRF's equal rank-weighting lets the
+noisy sparse arm dilute a strong dense head), but **89% @12 / 95% @16** vs dense's flat 79/87% —
+crossover K=10, ceiling broken from K=12. The predicted "Frailty" lexical rescue actually
+*worsened* (7→12; TF on common question tokens outweighed one "frailty" occurrence) — the real
+winners were deep semantic misses with distinctive tokens (26→5, 22→3, missing→37). Consequence:
+**`app.rag.hybrid.min-top-k: 12`** — hybrid corpora get a retrieval-depth floor (smaller caller
+topKs are raised), shipped with the serving flip; the answer path pays ~4 extra chunks of context
+on hybrid corpora. A weighted-fusion or rerank-on-fused-pool stage (ROADMAP) is the future lever
+if the head loss ever matters at K=12. **Citation arms at the floor (same day): recall@K 76–79% →
+89% (= the diagnostic's hybrid@12), cited-golden haiku 74→84% / opus 76→87%, citation-acc ~flat
+(opus 97→97) — correctness moved, grounding didn't: the recall-bound thesis measured end-to-end
+(`shakespeare-2026-07-08.md`).**
+
+### Parked (D3 remainder)
+Cross-source loaders; DBSF fusion; BM25 length-normalization (requires client-side doc-length
+stats + `_h` re-ingest); reranker on the fused pool (ROADMAP).
 
 **Alternatives considered (kept).**
 - **One shared collection with a `corpus` metadata tag** instead of per-corpus collections — reject. Dims are collection-locked anyway (ADR-003), and a hard collection boundary is a stronger isolation guarantee than a soft payload filter (D8.2).
 
-**Cross-references.** ADR-002 (Quarkus becomes `CorpusSource` impl #1 and the measurement corpus); ADR-003 (embedding provider + dim-namespaced collections, extended to corpus+dim); ADR-007 (`VectorStore` abstraction — every loader writes through `VectorStore.add`, invariant 9); ADR-009 (citation grounding); ADR-010 (`retrieval` owns the only `VectorStore`, invariant 15); ADR-013 (routing seam — the filter rides the same `Query.context()` channel); ADR-014 (multi-hop composes with the filter unchanged).
+**Cross-references.** ADR-002 (Quarkus becomes `CorpusSource` impl #1 and the measurement corpus); ADR-003 (embedding provider + dim-namespaced collections, extended to corpus+dim); ADR-007 (`VectorStore` abstraction — dense loaders write through `VectorStore.add`; hybrid collections take the D3 raw-upsert exception inside the same facade, invariant 9); ADR-009 (citation grounding); ADR-010 (`retrieval` owns the only `VectorStore`, invariant 15); ADR-013 (routing seam — the filter rides the same `Query.context()` channel); ADR-014 (multi-hop composes with the filter unchanged; app-side RRF stacks with D3's in-call RRF).
 
 **Consequences.**
 - **The pipeline generalizes.** A new corpus = a new `CorpusSource` impl + a namespaced collection; nothing downstream of the loader changes.
 - **Two public corpora from one repo** (Quarkus + Folger).
 - **`sensitivity` schema lands Day 8**, so the Day-12 filter needs no re-ingestion.
 - **Filtered retrieval** is a retrieve-time parameter on the existing seam — no new retriever, no module-boundary violation.
-- **Parked:** BM25 hybrid, cross-source loaders (D3).
+- **Hybrid retrieval (D3, accepted 2026-07-08)** lifts the recall-bound correctness ceiling: blue-green `_h` collections, raw-client write/read behind the same facades, RRF-fused dense+sparse — dense corpora and the Spring AI path are untouched until each corpus's flip.
+- **Parked:** cross-source loaders, DBSF, BM25 length-normalization (D3 remainder).

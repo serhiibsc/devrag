@@ -1,0 +1,204 @@
+# Light editorial descriptions added to the Folger drama corpus so that grounded "who is X" and
+# "what is <play> about" questions have something to cite — the primary-text speeches are unchanged.
+# Loaded by FolgerXmlCorpusSource alongside the play XML.
+#
+# IMPORTANT: `character` MUST match the corpus's uppercased speaker name (the value the FolgerTeiParser
+# stamps), or a character-filtered query will exclude the blurb. Keep to the unambiguous protagonists.
+# `source` cites the Folger works page for the play (or the Shakespeare basics page for the author).
+
+- scope: author
+  title: "About William Shakespeare"
+  source: "https://www.folger.edu/explore/shakespeare-basics/"
+  text: >
+    William Shakespeare (1564–1616) was an English playwright, poet, and actor, widely regarded as
+    the greatest writer in the English language. He wrote some 38 plays — comedies, histories, and
+    tragedies — and 154 sonnets. The plays in this corpus are his: Hamlet, Macbeth, Othello, Romeo
+    and Juliet, The Merchant of Venice, A Midsummer Night's Dream, and The Taming of the Shrew. The
+    characters named here (Hamlet, Othello, Iago, Macbeth, Romeo, Juliet, and the rest) are figures
+    in those plays.
+
+- scope: play
+  play: "Hamlet"
+  title: "About the play: Hamlet"
+  source: "https://www.folger.edu/explore/shakespeares-works/hamlet/"
+  text: >
+    Hamlet is a tragedy by William Shakespeare. Prince Hamlet of Denmark, grieving his father's
+    death, is told by his father's ghost that he was murdered by Claudius — Hamlet's uncle, who has
+    since taken the throne and married Hamlet's mother, Gertrude. Hamlet feigns madness and delays
+    his revenge; the play ends in the deaths of Hamlet, Claudius, Gertrude, Laertes, Ophelia, and
+    Polonius.
+
+- scope: character
+  play: "Hamlet"
+  character: "HAMLET"
+  title: "Hamlet (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/hamlet/"
+  text: >
+    Hamlet is the Prince of Denmark and the protagonist of the tragedy Hamlet. Grieving his father
+    and disgusted by his mother's remarriage to his uncle Claudius, he is charged by his father's
+    ghost to avenge the murder. Reflective and irresolute, he is known for soliloquies such as "To
+    be, or not to be."
+
+- scope: character
+  play: "Hamlet"
+  character: "POLONIUS"
+  title: "Polonius (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/hamlet/"
+  text: >
+    Polonius is the elderly Lord Chamberlain of Denmark and father to Laertes and Ophelia. He is
+    fond of long-winded advice — famously "to thine own self be true" — and is killed by Hamlet,
+    who stabs him through a curtain mistaking him for the King.
+
+- scope: character
+  play: "Hamlet"
+  character: "OPHELIA"
+  title: "Ophelia (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/hamlet/"
+  text: >
+    Ophelia is the daughter of Polonius and sister of Laertes, and Hamlet's love interest. Torn
+    between them and driven to madness after Hamlet kills her father, she drowns.
+
+- scope: play
+  play: "Othello"
+  title: "About the play: Othello"
+  source: "https://www.folger.edu/explore/shakespeares-works/othello/"
+  text: >
+    Othello is a tragedy by William Shakespeare. Othello, a Moorish general in Venice, is deceived
+    by his ensign Iago into believing his wife Desdemona has been unfaithful with his officer
+    Cassio. Consumed by jealousy, Othello murders Desdemona and, learning the truth, kills himself.
+
+- scope: character
+  play: "Othello"
+  character: "OTHELLO"
+  title: "Othello (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/othello/"
+  text: >
+    Othello is a Moorish general in the service of Venice and the tragic hero of the play that bears
+    his name. Noble and trusting, he is manipulated by Iago into a jealous rage and murders his
+    wife, Desdemona.
+
+- scope: character
+  play: "Othello"
+  character: "IAGO"
+  title: "Iago (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/othello/"
+  text: >
+    Iago is Othello's ensign and the villain of the play. Resentful at being passed over for
+    promotion, he engineers Othello's downfall by convincing him that Desdemona is unfaithful — one
+    of Shakespeare's most cold-blooded schemers ("I am not what I am").
+
+- scope: character
+  play: "Othello"
+  character: "DESDEMONA"
+  title: "Desdemona (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/othello/"
+  text: >
+    Desdemona is a Venetian noblewoman and Othello's wife. Loyal and innocent, she is falsely
+    accused of adultery by Iago's scheme and murdered by Othello.
+
+- scope: play
+  play: "Macbeth"
+  title: "About the play: Macbeth"
+  source: "https://www.folger.edu/explore/shakespeares-works/macbeth/"
+  text: >
+    Macbeth is a tragedy by William Shakespeare. Spurred by a prophecy from three witches and by his
+    wife, the Scottish general Macbeth murders King Duncan and seizes the throne, then descends into
+    tyranny and paranoia. He is ultimately killed by Macduff.
+
+- scope: character
+  play: "Macbeth"
+  character: "MACBETH"
+  title: "Macbeth (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/macbeth/"
+  text: >
+    Macbeth is a Scottish general and the tragic protagonist. Told by three witches that he will be
+    king, and goaded by Lady Macbeth, he murders King Duncan and takes the crown, then rules as a
+    bloody tyrant until Macduff kills him.
+
+- scope: character
+  play: "Macbeth"
+  character: "LADY MACBETH"
+  title: "Lady Macbeth (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/macbeth/"
+  text: >
+    Lady Macbeth is Macbeth's wife, who urges him to murder King Duncan and seize the throne.
+    Ambitious and ruthless at first, she is later undone by guilt, sleepwalking and washing
+    imagined blood from her hands before her death.
+
+- scope: play
+  play: "Romeo and Juliet"
+  title: "About the play: Romeo and Juliet"
+  source: "https://www.folger.edu/explore/shakespeares-works/romeo-and-juliet/"
+  text: >
+    Romeo and Juliet is a tragedy by William Shakespeare. Two young lovers from the feuding Montague
+    and Capulet families fall in love, secretly marry, and — through a series of misfortunes and a
+    mistimed plan — both die, their deaths finally reconciling their families.
+
+- scope: character
+  play: "Romeo and Juliet"
+  character: "ROMEO"
+  title: "Romeo (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/romeo-and-juliet/"
+  text: >
+    Romeo is the son of Montague and one of the two title lovers. Impulsive and romantic, he falls
+    for Juliet of the rival Capulet house, secretly marries her, and kills himself believing her
+    dead.
+
+- scope: character
+  play: "Romeo and Juliet"
+  character: "JULIET"
+  title: "Juliet (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/romeo-and-juliet/"
+  text: >
+    Juliet is the daughter of Capulet and one of the two title lovers. Barely fourteen, she secretly
+    marries Romeo of the enemy Montague house and takes a sleeping potion to avoid a forced
+    marriage; waking to find Romeo dead, she kills herself.
+
+- scope: play
+  play: "The Merchant of Venice"
+  title: "About the play: The Merchant of Venice"
+  source: "https://www.folger.edu/explore/shakespeares-works/the-merchant-of-venice/"
+  text: >
+    The Merchant of Venice is a comedy by William Shakespeare. The merchant Antonio borrows money
+    from the Jewish moneylender Shylock to help his friend Bassanio court Portia, pledging a pound
+    of his own flesh as security. When the debt is forfeit, Portia, disguised as a lawyer, foils
+    Shylock's claim in court.
+
+- scope: character
+  play: "The Merchant of Venice"
+  character: "SHYLOCK"
+  title: "Shylock (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/the-merchant-of-venice/"
+  text: >
+    Shylock is a Jewish moneylender in Venice. Wronged and mocked by the Christian merchants, he
+    lends to Antonio on the bond of a pound of flesh and demands it in court — the source of the
+    "Hath not a Jew eyes?" speech.
+
+- scope: character
+  play: "The Merchant of Venice"
+  character: "PORTIA"
+  title: "Portia (character)"
+  source: "https://www.folger.edu/explore/shakespeares-works/the-merchant-of-venice/"
+  text: >
+    Portia is a wealthy heiress of Belmont and the play's heroine. Clever and eloquent, she disguises
+    herself as a young lawyer to defeat Shylock's claim in court, delivering the "quality of mercy"
+    speech.
+
+- scope: play
+  play: "A Midsummer Night's Dream"
+  title: "About the play: A Midsummer Night's Dream"
+  source: "https://www.folger.edu/explore/shakespeares-works/a-midsummer-nights-dream/"
+  text: >
+    A Midsummer Night's Dream is a comedy by William Shakespeare. In a forest outside Athens, four
+    young lovers, a troupe of amateur actors, and the quarrelling fairy king and queen (Oberon and
+    Titania) are entangled by a mischievous sprite's love-potion, before all is set right by
+    morning.
+
+- scope: play
+  play: "The Taming of the Shrew"
+  title: "About the play: The Taming of the Shrew"
+  source: "https://www.folger.edu/explore/shakespeares-works/the-taming-of-the-shrew/"
+  text: >
+    The Taming of the Shrew is a comedy by William Shakespeare. The sharp-tongued Katherine is
+    courted and "tamed" by the boisterous Petruchio, while her sister Bianca is wooed by rival
+    suitors — a boisterous, much-debated battle of the sexes.

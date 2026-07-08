@@ -56,7 +56,7 @@ class QuarkusConfigDocsSource {
 
     /** Loads the config-reference sections, or an empty list when the data file is absent. */
     List<RawCorpusDocument> load() {
-        Path file = resolve(configFile);
+        var file = resolve(configFile);
         if (!Files.isRegularFile(file)) {
             log.warn(
                     "Quarkus config reference not found at {} — skipping (run"
@@ -86,19 +86,20 @@ class QuarkusConfigDocsSource {
                         "file_path",
                         "_config/" + cs.section() + ".adoc",
                         "source",
-                        cs.url(), // fragment-less base; Chunker appends #<property-anchor> per chunk
+                        cs.url(), // fragment-less base; Chunker appends #<property-anchor>
+                        // per chunk
                         "title",
                         "Quarkus configuration: " + cs.title(),
                         "quarkus_ref",
                         props.ref(),
                         "sensitivity",
                         "low");
-        // One DocSection per property → the Chunker's section-aware path emits one chunk per property
-        // (source = base#<anchor>). Each property's row text is a focused, self-contained embedding.
+        // One DocSection per property → the Chunker's section-aware path emits one chunk per
+        // property
+        // (source = base#<anchor>). Each property's row text is a focused, self-contained
+        // embedding.
         var sections =
-                cs.properties().stream()
-                        .map(p -> new DocSection(p.anchor(), p.text()))
-                        .toList();
+                cs.properties().stream().map(p -> new DocSection(p.anchor(), p.text())).toList();
         // Non-blank doc text for the Chunker's blank-guard (the section-aware path chunks per
         // property, not this blob).
         var text =
@@ -120,7 +121,7 @@ class QuarkusConfigDocsSource {
             return configFile;
         }
         for (Path p = Path.of("").toAbsolutePath(); p != null; p = p.getParent()) {
-            Path candidate = p.resolve(configFile);
+            var candidate = p.resolve(configFile);
             if (Files.isRegularFile(candidate)) {
                 return candidate;
             }

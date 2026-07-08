@@ -20,10 +20,10 @@ final class GithubAnchor {
     private GithubAnchor() {}
 
     static String slug(String heading) {
-        String lower = heading.toLowerCase(Locale.ROOT);
-        String kept = NON_SLUG.matcher(lower).replaceAll("").strip();
-        String hyphenated = WHITESPACE.matcher(kept).replaceAll("-");
-        String collapsed = HYPHENS.matcher(hyphenated).replaceAll("-");
+        var lower = heading.toLowerCase(Locale.ROOT);
+        var kept = NON_SLUG.matcher(lower).replaceAll("").strip();
+        var hyphenated = WHITESPACE.matcher(kept).replaceAll("-");
+        var collapsed = HYPHENS.matcher(hyphenated).replaceAll("-");
         return EDGE_HYPHENS.matcher(collapsed).replaceAll("");
     }
 }

@@ -5,8 +5,6 @@ import com.devrag.common.Citation;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
@@ -97,13 +95,13 @@ class RedisConversationStore implements ConversationStore {
     public List<ConversationSummary> list(String browserId) {
         String idxKey = IDX_PREFIX + browserId;
         try {
-            Set<String> ids = redis.opsForZSet().reverseRange(idxKey, 0, -1);
+            var ids = redis.opsForZSet().reverseRange(idxKey, 0, -1);
             if (ids == null || ids.isEmpty()) {
                 return List.of();
             }
-            List<ConversationSummary> out = new ArrayList<>(ids.size());
-            for (String id : ids) {
-                Map<String, String> meta = hash.entries(META_PREFIX + id);
+            var out = new ArrayList<ConversationSummary>(ids.size());
+            for (var id : ids) {
+                var meta = hash.entries(META_PREFIX + id);
                 if (meta.isEmpty()) {
                     // Meta expired but the index member lingered — prune it lazily.
                     redis.opsForZSet().remove(idxKey, id);
@@ -166,12 +164,12 @@ class RedisConversationStore implements ConversationStore {
     @Override
     public List<List<Citation>> citations(String conversationId) {
         try {
-            List<String> raw = redis.opsForList().range(CIT_PREFIX + conversationId, 0, -1);
+            var raw = redis.opsForList().range(CIT_PREFIX + conversationId, 0, -1);
             if (raw == null || raw.isEmpty()) {
                 return List.of();
             }
-            List<List<Citation>> out = new ArrayList<>(raw.size());
-            for (String json : raw) {
+            var out = new ArrayList<List<Citation>>(raw.size());
+            for (var json : raw) {
                 out.add(jsonMapper.readValue(json, CITATIONS_TYPE));
             }
             return out;

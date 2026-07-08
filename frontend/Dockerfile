@@ -1,5 +1,3 @@
-# Build the Vite/React app, then serve the static bundle with nginx on $PORT (Cloud Run = 8080).
-# Build context = frontend/ (see deploy/cloudbuild-ui.yaml). VITE_API_BASE_URL is baked in at build time.
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY package*.json ./

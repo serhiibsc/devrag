@@ -10,7 +10,6 @@ import java.util.Map;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -40,11 +39,11 @@ public final class FtlnIndex {
      * Builds the index from every {@code .xml} play under {@code dramaDir} (default data/folger).
      */
     public static FtlnIndex fromDir(Path dramaDir) {
-        Map<String, Map<Integer, String>> all = new HashMap<>();
+        var all = new HashMap<String, Map<Integer, String>>();
         try (var stream = Files.list(dramaDir)) {
-            for (Path file : stream.filter(p -> p.toString().endsWith(".xml")).toList()) {
+            for (var file : stream.filter(p -> p.toString().endsWith(".xml")).toList()) {
                 try (InputStream in = Files.newInputStream(file)) {
-                    ParsedPlay pp = parse(in);
+                    var pp = parse(in);
                     all.put(norm(pp.play()), pp.speeches());
                 } catch (IOException e) {
                     throw new IllegalStateException("Cannot read " + file, e);
@@ -61,7 +60,7 @@ public final class FtlnIndex {
         if (play == null) {
             return null;
         }
-        Map<Integer, String> speeches = byPlay.get(norm(play));
+        var speeches = byPlay.get(norm(play));
         return speeches == null ? null : speeches.get(ftln);
     }
 
@@ -76,11 +75,11 @@ public final class FtlnIndex {
         if (play == null || quote == null || quote.isBlank()) {
             return false;
         }
-        Map<Integer, String> speeches = byPlay.get(norm(play));
+        var speeches = byPlay.get(norm(play));
         if (speeches == null) {
             return false;
         }
-        for (String speech : speeches.values()) {
+        for (var speech : speeches.values()) {
             if (ShakespeareMetrics.contains(speech, quote)) {
                 return true;
             }
@@ -117,19 +116,19 @@ public final class FtlnIndex {
     }
 
     private static ParsedPlay doParse(InputStream in) throws XMLStreamException {
-        XMLInputFactory factory = XMLInputFactory.newInstance();
+        var factory = XMLInputFactory.newInstance();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-        XMLStreamReader r = factory.createXMLStreamReader(in);
+        var r = factory.createXMLStreamReader(in);
 
-        Map<Integer, String> out = new HashMap<>();
+        var out = new HashMap<Integer, String>();
         String play = "unknown";
         boolean titleSeen = false;
         boolean inSp = false;
         boolean inSpeaker = false;
         boolean inLeaf = false;
         Integer ftln = null;
-        StringBuilder text = new StringBuilder();
+        var text = new StringBuilder();
 
         while (r.hasNext()) {
             int event = r.next();
@@ -167,7 +166,7 @@ public final class FtlnIndex {
                     case "w", "c", "pc" -> inLeaf = false;
                     case "speaker" -> inSpeaker = false;
                     case "sp" -> {
-                        String body = text.toString().strip();
+                        var body = text.toString().strip();
                         if (ftln != null && !body.isEmpty()) {
                             out.put(ftln, body);
                         }

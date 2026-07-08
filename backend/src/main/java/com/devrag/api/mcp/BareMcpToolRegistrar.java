@@ -115,7 +115,7 @@ class BareMcpToolRegistrar {
         return McpCorrelation.withCorrelationId(
                 request.meta(),
                 correlationId -> {
-                    Object queryArg = request.arguments().get(ARG_QUERY);
+                    var queryArg = request.arguments().get(ARG_QUERY);
                     if (queryArg == null || queryArg.toString().isBlank()) {
                         return CallToolResult.builder()
                                 .addTextContent(ERROR_QUERY_REQUIRED)
@@ -123,7 +123,7 @@ class BareMcpToolRegistrar {
                                 .build();
                     }
 
-                    Object corpusArg = request.arguments().get(ARG_CORPUS);
+                    var corpusArg = request.arguments().get(ARG_CORPUS);
                     String corpus =
                             corpusArg == null || corpusArg.toString().isBlank()
                                     ? CorpusIds.DEFAULT

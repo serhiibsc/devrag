@@ -66,7 +66,7 @@ class ShakespeareResultsWriterTest {
 
     @Test
     void rendersArmTableAndHeadline() {
-        String md = ShakespeareResultsWriter.render("2026-06-29", "Folger 7 plays", ARMS);
+        var md = ShakespeareResultsWriter.render("2026-06-29", "Folger 7 plays", ARMS);
 
         assertThat(md).contains("# DevRAG Shakespeare citation/cost eval — 2026-06-29");
         assertThat(md).contains("| sonnet-no-rag | `claude-sonnet-4-6` | no |");
@@ -84,6 +84,65 @@ class ShakespeareResultsWriterTest {
         assertThat(md).contains("| opus-rag | `claude-opus-4-8` | yes |");
         assertThat(md).contains("Frontier + RAG ceiling — opus-rag");
         assertThat(md).contains("6× the cost");
+    }
+
+    // The ceiling verdict must follow the data: a fixed "same correctness" template asserted
+    // falsehoods on the 2026-07-07 run, where fable-rag's parse failures depressed its rates.
+    @Test
+    void ceilingVerdictWarnsOnLowAnsweredRate() {
+        var fable =
+                new ShakespeareArmResult(
+                        "fable-rag",
+                        "claude-fable-5",
+                        true,
+                        38,
+                        17, // parse failures, not capability — must trigger the warning verdict
+                        0.45,
+                        0.45,
+                        0.45,
+                        0.79,
+                        6300,
+                        1850,
+                        115,
+                        10.0,
+                        50.0,
+                        0.02424);
+        var md =
+                ShakespeareResultsWriter.render(
+                        "2026-07-07", "c", List.of(ARMS.get(0), ARMS.get(1), fable));
+
+        assertThat(md)
+                .contains("Frontier + RAG ceiling — fable-rag")
+                .contains("⚠ This arm answered 17/38")
+                .doesNotContain("Same correctness");
+    }
+
+    @Test
+    void ceilingVerdictReportsHigherCorrectness() {
+        var fable =
+                new ShakespeareArmResult(
+                        "fable-rag",
+                        "claude-fable-5",
+                        true,
+                        38,
+                        38,
+                        1.0,
+                        1.0,
+                        0.79, // +8 pp over haiku's 0.71 — above the ±5 pp "same" band
+                        0.79,
+                        6300,
+                        1850,
+                        115,
+                        10.0,
+                        50.0,
+                        0.02424);
+        var md =
+                ShakespeareResultsWriter.render(
+                        "2026-07-07", "c", List.of(ARMS.get(0), ARMS.get(1), fable));
+
+        assertThat(md)
+                .contains("The bigger model buys +8 pp of correctness")
+                .contains("retrieval recall (79%) is still the hard ceiling");
     }
 
     @Test

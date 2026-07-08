@@ -11,10 +11,10 @@ import org.springframework.core.io.ClassPathResource;
  * Guards against silent divergence between the sync ({@code rag-system.md}) and streaming ({@code
  * rag-system-streaming.md}) system prompts. The two files INTENTIONALLY differ in output format
  * (JSON envelope vs trailing {@code CITED:} line, ADR-015 D7.2), but they must share the same
- * grounding contract: answer only from the excerpts, the exact "not covered" sentence, no invented
- * URLs/keys, and 1-based citation indices. If someone edits one prompt's grounding rules without
- * the other, this test fails instead of the behavior drifting unnoticed (mitigation for the
- * two-prompt maintainability risk).
+ * grounding contract: answer only from the excerpts, the verbatim refusal-prefix sentence + the
+ * scope-redirect rule, no invented URLs/keys, and 1-based citation indices. If someone edits one
+ * prompt's grounding rules without the other, this test fails instead of the behavior drifting
+ * unnoticed (mitigation for the two-prompt maintainability risk).
  */
 class RagPromptConsistencyTest {
 
@@ -24,17 +24,23 @@ class RagPromptConsistencyTest {
     /** Grounding rules that must appear verbatim in BOTH prompts regardless of output format. */
     private static final String[] SHARED_GROUNDING_RULES = {
         "ONLY information from the documentation excerpts",
-        "The provided sources do not cover this topic.",
+        "a different subject or product than the one asked about",
+        "MUST START with exactly this sentence: `The provided sources do not cover this topic.`",
+        "MUST add one or two short sentences that redirect the user",
+        "the corpora are the official Quarkus documentation and the Folger Shakespeare plays",
+        "Tailor the redirect to the actual question",
+        "must not answer the question, add any fact from memory",
+        "claim the corpora cover a subject they do not",
         "Never invent URLs, class names, configuration keys",
         "1-based index in square brackets",
     };
 
     @Test
     void bothPromptsShareTheGroundingContract() {
-        String sync = read(SYNC_PROMPT);
-        String streaming = read(STREAMING_PROMPT);
+        var sync = read(SYNC_PROMPT);
+        var streaming = read(STREAMING_PROMPT);
 
-        for (String rule : SHARED_GROUNDING_RULES) {
+        for (var rule : SHARED_GROUNDING_RULES) {
             assertThat(sync).as("sync prompt must contain grounding rule: %s", rule).contains(rule);
             assertThat(streaming)
                     .as("streaming prompt must contain grounding rule: %s", rule)

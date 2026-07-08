@@ -29,7 +29,7 @@ class CorpusVectorStoresTest {
     void defaultCorpusReturnsAutoConfiguredStoreWithoutBuilding() {
         var registry = new CorpusVectorStores(defaultStore, qdrantClient, embeddingModel);
 
-        VectorStore result = registry.forCorpus(CorpusIds.DEFAULT);
+        var result = registry.forCorpus(CorpusIds.DEFAULT);
 
         assertThat(result).isSameAs(defaultStore);
         verifyNoInteractions(qdrantClient, embeddingModel);

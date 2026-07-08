@@ -23,6 +23,9 @@ export interface Message {
   // The standalone query a multi-turn follow-up was condensed to before retrieval (the
   // "Interpreted as …" chip). Absent when nothing was rewritten (first turn / already standalone).
   interpretedAs?: string
+  // A display label for a drama speaker/act/scene filter inferred from the query (e.g. "HAMLET"),
+  // shown as a chip. Absent for non-drama or when no speaker was inferred.
+  inferredFilter?: string
 }
 
 // Drama-corpus metadata filter (mirrors com.devrag.common.DramaFilter). Exact-match keys.
@@ -62,5 +65,6 @@ export type SseEvent =
   | { type: 'token'; text: string }
   | { type: 'citations'; citations: Citation[] }
   | { type: 'interpreted'; query: string }
+  | { type: 'filter'; label: string }
   | { type: 'warning'; message: string }
   | { type: 'error'; message: string }

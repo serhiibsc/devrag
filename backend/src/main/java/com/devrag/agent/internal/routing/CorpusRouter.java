@@ -1,8 +1,7 @@
 package com.devrag.agent.internal.routing;
 
+import com.devrag.agent.internal.Prompts;
 import com.devrag.common.CorpusIds;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -38,14 +37,14 @@ class CorpusRouter {
             @Value("classpath:prompts/corpus-router.md") Resource promptResource) {
         this.classifierClient = classifierClient;
         this.systemPrompt =
-                load(promptResource)
+                Prompts.load(promptResource)
                         .replace("{corpusIds}", renderIds())
                         .replace("{format}", CONVERTER.getFormat());
     }
 
     /** Routes to a corpus id; parse failure or an unknown id → {@link CorpusIds#DEFAULT}. */
     String route(String query) {
-        String raw =
+        var raw =
                 Objects.requireNonNullElse(
                         classifierClient.prompt().system(systemPrompt).user(query).call().content(),
                         "");
@@ -60,7 +59,7 @@ class CorpusRouter {
                     e.getMessage());
             return CorpusIds.DEFAULT;
         }
-        String corpusId = decision.corpusId();
+        var corpusId = decision.corpusId();
         if (!ROUTABLE.contains(corpusId)) {
             log.warn(
                     "corpus-route-unknown corpusId='{}' query='{}'; fail-safe DEFAULT",
@@ -78,13 +77,5 @@ class CorpusRouter {
 
     private static String renderIds() {
         return ROUTABLE.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(", "));
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
     }
 }

@@ -1,16 +1,13 @@
 package com.devrag.agent.internal.answer;
 
 import com.devrag.agent.ConversationService;
+import com.devrag.agent.internal.Prompts;
 import com.devrag.agent.internal.citation.CitationHydrator;
-import com.devrag.common.Citation;
 import com.devrag.common.QueryRequest;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -75,60 +72,72 @@ public class SseAnswerStreamer {
         // Streaming prompt has no JSON envelope (ADR-015 D7.2); it asks for prose + a trailing
         // CITED
         // line, so there is no {format} substitution.
-        this.streamingSystemPrompt = load(streamingPromptResource);
+        this.streamingSystemPrompt = Prompts.load(streamingPromptResource);
     }
 
     public Flux<ServerSentEvent<String>> stream(QueryRequest request, ChatClient client) {
-        CitedLineFilter filter = new CitedLineFilter();
-        AtomicReference<List<Document>> documents = new AtomicReference<>(List.of());
-
+        var filter = new CitedLineFilter();
+        var documents = new AtomicReference<List<Document>>(List.of());
         var built = promptBuilder.build(request, client, streamingSystemPrompt);
 
-        Flux<ServerSentEvent<String>> tokens =
-                built.spec().stream()
-                        .chatClientResponse()
-                        .doOnNext(response -> captureDocuments(response, documents))
-                        .map(SseAnswerStreamer::deltaText)
-                        .filter(delta -> !delta.isEmpty())
-                        .<ServerSentEvent<String>>handle(
-                                (delta, sink) -> {
-                                    String prose = filter.accept(delta);
-                                    if (!prose.isEmpty()) {
-                                        sink.next(sse("token", prose));
-                                    }
-                                });
+        return interpretationChips(built)
+                .concatWith(proseTokenEvents(built, filter, documents))
+                .concatWith(
+                        Flux.defer(
+                                () ->
+                                        heldBackTailThenCitations(
+                                                filter, documents.get(), request.sessionId())))
+                .onErrorResume(this::errorEvent);
+    }
 
-        Flux<ServerSentEvent<String>> citations =
-                Flux.defer(
-                        () -> {
-                            // No CITED line ever arrived → the held-back tail is real prose, flush
-                            // it.
-                            String flushed = filter.flush();
-                            Flux<ServerSentEvent<String>> pre =
-                                    flushed.isEmpty()
-                                            ? Flux.empty()
-                                            : Flux.just(sse("token", flushed));
-                            return pre.concatWith(
-                                    citationEvents(
-                                            filter.fullText(),
-                                            java.util.Objects.requireNonNullElse(
-                                                    documents.get(), List.<Document>of()),
-                                            request.sessionId()));
+    /**
+     * The "Interpreted as …" and inferred-filter chips, emitted before the answer streams so the UI
+     * shows the query rewrite and which speaker's speeches are being searched.
+     */
+    private static Flux<ServerSentEvent<String>> interpretationChips(
+            RagPromptBuilder.BuiltPrompt built) {
+        var interpreted = built.interpretedQuery();
+        var inferredFilter = built.inferredFilter();
+        return Flux.concat(
+                interpreted == null ? Flux.empty() : Flux.just(sse("interpreted", interpreted)),
+                inferredFilter == null ? Flux.empty() : Flux.just(sse("filter", inferredFilter)));
+    }
+
+    /** Prose deltas as {@code token} events; the filter withholds the {@code CITED:} tail. */
+    private Flux<ServerSentEvent<String>> proseTokenEvents(
+            RagPromptBuilder.BuiltPrompt built,
+            CitedLineFilter filter,
+            AtomicReference<List<Document>> documents) {
+        return built.spec().stream()
+                .chatClientResponse()
+                .doOnNext(response -> captureDocuments(response, documents))
+                .map(SseAnswerStreamer::deltaText)
+                .filter(delta -> !delta.isEmpty())
+                .<ServerSentEvent<String>>handle(
+                        (delta, sink) -> {
+                            var prose = filter.accept(delta);
+                            if (!prose.isEmpty()) {
+                                sink.next(sse("token", prose));
+                            }
                         });
+    }
 
-        // "Interpreted as …": when a multi-turn follow-up was condensed to a standalone query,
-        // emit it first so the UI can show the rewrite before the answer streams in.
-        String interpreted = built.interpretedQuery();
-        Flux<ServerSentEvent<String>> head =
-                interpreted == null ? Flux.empty() : Flux.just(sse("interpreted", interpreted));
-
-        return head.concatWith(tokens).concatWith(citations).onErrorResume(this::errorEvent);
+    /**
+     * When no {@code CITED:} line ever arrived, the held-back tail is real prose — flush it as a
+     * final {@code token} event, then emit the terminal {@code citations} event.
+     */
+    private Flux<ServerSentEvent<String>> heldBackTailThenCitations(
+            CitedLineFilter filter, List<Document> documents, @Nullable String sessionId) {
+        var flushed = filter.flush();
+        Flux<ServerSentEvent<String>> pre =
+                flushed.isEmpty() ? Flux.empty() : Flux.just(sse("token", flushed));
+        return pre.concatWith(citationEvents(filter.fullText(), documents, sessionId));
     }
 
     /** Captures the retrieved documents off the finish-reason response (RAA writes them there). */
     private static void captureDocuments(
             ChatClientResponse response, AtomicReference<List<Document>> sink) {
-        List<Document> docs = extractDocuments(response.chatResponse());
+        var docs = extractDocuments(response.chatResponse());
         if (!docs.isEmpty()) {
             sink.set(docs);
         }
@@ -136,12 +145,12 @@ public class SseAnswerStreamer {
 
     /** Content delta of a streamed response, or empty string when this chunk carries no text. */
     private static String deltaText(ChatClientResponse response) {
-        ChatResponse chatResponse = response.chatResponse();
+        var chatResponse = response.chatResponse();
         var result = chatResponse == null ? null : chatResponse.getResult();
         if (result == null) {
             return "";
         }
-        String text = result.getOutput().getText();
+        var text = result.getOutput().getText();
         return text == null ? "" : text;
     }
 
@@ -167,17 +176,17 @@ public class SseAnswerStreamer {
      */
     private Flux<ServerSentEvent<String>> citationEvents(
             String text, List<Document> documents, @Nullable String sessionId) {
-        Matcher matcher = CITED_PATTERN.matcher(text);
+        var matcher = CITED_PATTERN.matcher(text);
         if (!matcher.find()) {
             log.warn("{}: no CITED line in stream output", CITATION_LINE_MISSING_WARNING);
             conversationService.recordCitations(sessionId, List.of());
             return citationWarning();
         }
         // Answer prose = everything before the CITED line; it feeds the text-fragment overlap.
-        String answer = text.substring(0, matcher.start()).strip();
+        var answer = text.substring(0, matcher.start()).strip();
         try {
-            List<Integer> indices = parseIndices(matcher.group(1));
-            List<Citation> citations = citationHydrator.hydrate(indices, documents, answer);
+            var indices = parseIndices(matcher.group(1));
+            var citations = citationHydrator.hydrate(indices, documents, answer);
             // Persist so a reopened conversation can render its sources (chat memory drops them).
             // Always exactly one record per answer (empty on the warning paths) → replay stays
             // aligned with the assistant message the memory advisor stored this turn.
@@ -198,7 +207,7 @@ public class SseAnswerStreamer {
 
     /** Parses the comma-separated 1-based indices inside the {@code CITED:} brackets. */
     private static List<Integer> parseIndices(String inner) {
-        String trimmed = inner.trim();
+        var trimmed = inner.trim();
         if (trimmed.isEmpty()) {
             return List.of();
         }
@@ -222,13 +231,5 @@ public class SseAnswerStreamer {
     private String toJson(Object value) {
         // Jackson 3 (tools.jackson) throws an unchecked JacksonException — no checked handling.
         return jsonMapper.writeValueAsString(value);
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
     }
 }

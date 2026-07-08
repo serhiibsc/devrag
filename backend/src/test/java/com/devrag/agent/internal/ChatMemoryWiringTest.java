@@ -33,8 +33,8 @@ class ChatMemoryWiringTest {
 
     @Test
     void memoryClient_secondRequestSeesFirstExchange() {
-        RecordingChatModel model = new RecordingChatModel();
-        ChatClient client = ChatClient.builder(model).defaultAdvisors(memoryAdvisor()).build();
+        var model = new RecordingChatModel();
+        var client = ChatClient.builder(model).defaultAdvisors(memoryAdvisor()).build();
 
         model.enqueue("HTTPS is configured via quarkus.http.ssl-* properties.");
         client.prompt()
@@ -50,7 +50,7 @@ class ChatMemoryWiringTest {
                 .call()
                 .content();
 
-        String secondPrompt = promptText(model.prompts.get(1));
+        var secondPrompt = promptText(model.prompts.get(1));
         assertThat(secondPrompt)
                 .contains("How do I configure HTTPS in Quarkus?")
                 .contains("HTTPS is configured via quarkus.http.ssl-* properties.")
@@ -59,9 +59,9 @@ class ChatMemoryWiringTest {
 
     @Test
     void statelessClient_secondRequestHasNoHistory_evenWithSameSessionId() {
-        RecordingChatModel model = new RecordingChatModel();
+        var model = new RecordingChatModel();
         // No memory advisor — mirrors the mcpStateless bean.
-        ChatClient client = ChatClient.builder(model).build();
+        var client = ChatClient.builder(model).build();
 
         model.enqueue("First answer.");
         client.prompt()
@@ -77,7 +77,7 @@ class ChatMemoryWiringTest {
                 .call()
                 .content();
 
-        String secondPrompt = promptText(model.prompts.get(1));
+        var secondPrompt = promptText(model.prompts.get(1));
         assertThat(secondPrompt)
                 .contains("Second question?")
                 .doesNotContain("First question?")
@@ -85,7 +85,7 @@ class ChatMemoryWiringTest {
     }
 
     private static MessageChatMemoryAdvisor memoryAdvisor() {
-        ChatMemory memory =
+        var memory =
                 MessageWindowChatMemory.builder()
                         .chatMemoryRepository(new InMemoryChatMemoryRepository())
                         .maxMessages(20)

@@ -16,7 +16,23 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class CollectionNaming {
 
+    /**
+     * Marks a hybrid (named dense + sparse vectors) collection, so blue-green re-ingestion never
+     * touches the live dense-only collection (ADR-017 D3). {@code EmbedDimGuard} strips it before
+     * checking the dim suffix.
+     */
+    public static final String HYBRID_SUFFIX = "_h";
+
     public static String of(String corpusId, int dim) {
         return "devrag_" + corpusId + "_" + dim;
+    }
+
+    /**
+     * Hybrid collection name: {@code devrag_<corpusId>_<dim>_h}. Unlike {@link #of}, this formula
+     * applies to EVERY corpus — a Quarkus hybrid collection gets the normalized name (e.g. {@code
+     * devrag_quarkus_1024_h}), retiring the legacy provider-token exception on its hybrid cutover.
+     */
+    public static String hybrid(String corpusId, int dim) {
+        return of(corpusId, dim) + HYBRID_SUFFIX;
     }
 }

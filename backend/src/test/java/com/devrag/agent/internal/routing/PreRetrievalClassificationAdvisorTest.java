@@ -51,8 +51,8 @@ class PreRetrievalClassificationAdvisorTest {
         // Only the `enabled` flag matters here; the other knobs feed the retriever. Decision logic
         // now lives in PreRetrievalPlanner (Step 3a); the advisor delegates to it — this test stays
         // the behavior-preservation guard over the advisor's observable before()/after() output.
-        MultihopProperties props = new MultihopProperties(multihopEnabled, 5, 10, 60, 4);
-        PreRetrievalPlanner planner =
+        var props = new MultihopProperties(multihopEnabled, 5, 10, 60, 4);
+        var planner =
                 new PreRetrievalPlanner(
                         classifier,
                         decomposer,
@@ -92,8 +92,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("only one"), "atomic"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("What is Quarkus?", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("What is Quarkus?", Map.of()), chain);
 
         assertThat(out.context())
                 .containsEntry(RoutingKeys.CTX_TOP_K, BROAD_TOP_K)
@@ -112,8 +111,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("only one"), "atomic"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("Set quarkus.http.port", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("Set quarkus.http.port", Map.of()), chain);
 
         assertThat(out.context())
                 .containsEntry(RoutingKeys.CTX_TOP_K, SPECIFIC_TOP_K)
@@ -124,8 +122,7 @@ class PreRetrievalClassificationAdvisorTest {
     @Test
     void disabled_skipsClassifyAndStampsDefault() {
         // Router disabled, multihop disabled: neither LLM call fires.
-        ChatClientRequest out =
-                advisor(false, false).before(requestWith("anything", Map.of()), chain);
+        var out = advisor(false, false).before(requestWith("anything", Map.of()), chain);
 
         assertThat(out.context())
                 .containsEntry(RoutingKeys.CTX_SOURCE, RoutingKeys.SRC_DEFAULT)
@@ -144,8 +141,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("sub a", "sub b"), "compositional"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("anything", incoming), chain);
+        var out = advisor(true, true).before(requestWith("anything", incoming), chain);
 
         // Router short-circuited.
         assertThat(out.context())
@@ -171,8 +167,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("q1", "q2", "q3"), "multi-aspect"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("a compositional query", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("a compositional query", Map.of()), chain);
 
         assertThat(out.context())
                 .containsEntry(RoutingKeys.CTX_TOP_K, BROAD_TOP_K)
@@ -188,8 +183,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("just the original"), "atomic"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("atomic query", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("atomic query", Map.of()), chain);
 
         // Single sub-query → multi-hop off, but the list is still written (retriever bypasses).
         assertThat(out.context())
@@ -203,7 +197,7 @@ class PreRetrievalClassificationAdvisorTest {
     void autoCorpus_invokesRouterAndWritesResolvedCorpus() {
         when(corpusRouter.route(anyString())).thenReturn(CorpusIds.DRAMA);
 
-        ChatClientRequest out =
+        var out =
                 advisor(false, false)
                         .before(
                                 requestWith(
@@ -217,7 +211,7 @@ class PreRetrievalClassificationAdvisorTest {
 
     @Test
     void pinnedCorpus_skipsRouterAndKeepsSelection() {
-        ChatClientRequest out =
+        var out =
                 advisor(false, false)
                         .before(
                                 requestWith(
@@ -237,8 +231,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(decomposer.decompose(anyString()))
                 .thenReturn(new Decomposition(List.of("one"), "atomic"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("anything", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("anything", Map.of()), chain);
 
         // Fail-safe label is SPECIFIC → specific topK.
         assertThat(out.context())
@@ -252,8 +245,7 @@ class PreRetrievalClassificationAdvisorTest {
                 .thenReturn(new RoutingDecision(Label.BROAD, 0.9, "overview"));
         when(decomposer.decompose(anyString())).thenThrow(new RuntimeException("haiku down"));
 
-        ChatClientRequest out =
-                advisor(true, true).before(requestWith("anything", Map.of()), chain);
+        var out = advisor(true, true).before(requestWith("anything", Map.of()), chain);
 
         // Router unaffected; multi-hop falls back to the single-query (original) → disabled.
         assertThat(out.context())
@@ -267,8 +259,7 @@ class PreRetrievalClassificationAdvisorTest {
         when(classifier.classify(anyString()))
                 .thenReturn(new RoutingDecision(Label.BROAD, 0.9, "overview"));
 
-        ChatClientRequest out =
-                advisor(true, false).before(requestWith("anything", Map.of()), chain);
+        var out = advisor(true, false).before(requestWith("anything", Map.of()), chain);
 
         verify(decomposer, never()).decompose(anyString());
         assertThat(out.context())
@@ -285,8 +276,8 @@ class PreRetrievalClassificationAdvisorTest {
         MDC.put(RoutingKeys.CTX_SOURCE, RoutingKeys.SRC_ROUTER);
         MDC.put(MultihopKeys.CTX_SUB_QUERY_COUNT, "3");
 
-        ChatClientResponse passthrough = mock(ChatClientResponse.class);
-        ChatClientResponse returned = advisor(true, true).after(passthrough, chain);
+        var passthrough = mock(ChatClientResponse.class);
+        var returned = advisor(true, true).after(passthrough, chain);
 
         assertThat(returned).isSameAs(passthrough);
         assertThat(MDC.get(RoutingKeys.CTX_TOP_K)).isNull();

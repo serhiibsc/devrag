@@ -2,8 +2,6 @@ package com.devrag.eval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.file.Path;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -16,16 +14,16 @@ class ShakespeareGoldenSetTest {
 
     @Test
     void everyGoldenEntryResolvesAndQuoteIsFaithful() {
-        Path dramaDir = ShakespeareGoldenSet.locate("data/folger");
-        Path yaml = ShakespeareGoldenSet.locate("docs/eval/shakespeare.yaml");
+        var dramaDir = ShakespeareGoldenSet.locate("data/folger");
+        var yaml = ShakespeareGoldenSet.locate("docs/eval/shakespeare.yaml");
 
-        FtlnIndex index = FtlnIndex.fromDir(dramaDir);
-        List<ShakespeareEvalQuestion> questions = ShakespeareGoldenSet.load(yaml);
+        var index = FtlnIndex.fromDir(dramaDir);
+        var questions = ShakespeareGoldenSet.load(yaml);
 
         assertThat(index.playCount()).isEqualTo(7);
         assertThat(questions).hasSizeGreaterThanOrEqualTo(30);
 
-        for (ShakespeareEvalQuestion q : questions) {
+        for (var q : questions) {
             assertThat(index.speechOf(q.play(), q.goldenFtln()))
                     .as(
                             "speech for %s FTLN %d (question: %s)",

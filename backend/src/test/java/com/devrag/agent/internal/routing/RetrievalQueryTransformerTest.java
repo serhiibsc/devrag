@@ -17,7 +17,7 @@ class RetrievalQueryTransformerTest {
     @Test
     void swapsTextToRewrite_whenPresent_preservingHistoryAndContext() {
         List<Message> history = List.of(new UserMessage("what are dev services?"));
-        Query query =
+        var query =
                 Query.builder()
                         .text("how do I disable them?")
                         .history(history)
@@ -29,7 +29,7 @@ class RetrievalQueryTransformerTest {
                                         "kept"))
                         .build();
 
-        Query out = transformer.transform(query);
+        var out = transformer.transform(query);
 
         assertThat(out.text()).isEqualTo("how to disable Quarkus dev services");
         assertThat(out.history()).isEqualTo(history);
@@ -38,19 +38,19 @@ class RetrievalQueryTransformerTest {
 
     @Test
     void noOp_whenKeyAbsent() {
-        Query query = Query.builder().text("standalone question").context(Map.of()).build();
+        var query = Query.builder().text("standalone question").context(Map.of()).build();
 
         assertThat(transformer.transform(query).text()).isEqualTo("standalone question");
     }
 
     @Test
     void noOp_whenRewriteBlankOrEqualsText() {
-        Query equalsText =
+        var equalsText =
                 Query.builder()
                         .text("standalone")
                         .context(Map.of(RoutingKeys.CTX_RETRIEVAL_QUERY, "standalone"))
                         .build();
-        Query blank =
+        var blank =
                 Query.builder()
                         .text("standalone")
                         .context(Map.of(RoutingKeys.CTX_RETRIEVAL_QUERY, "   "))

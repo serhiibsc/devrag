@@ -28,8 +28,8 @@ class InMemoryDailyQuota implements DailyQuota {
 
     @Override
     public boolean tryConsume() {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        DayCount updated =
+        var today = LocalDate.now(ZoneOffset.UTC);
+        var updated =
                 state.updateAndGet(
                         c ->
                                 c.day().equals(today)

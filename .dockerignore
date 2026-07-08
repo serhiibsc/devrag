@@ -1,7 +1,7 @@
-# Backend image build context = repo root. The runtime Dockerfile now only needs the prebuilt
-# bootJar (Gradle runs BEFORE Docker, cached), so whitelist just backend/build/libs and ignore
-# everything else — keeps the uploaded context tiny and the build fast. (The frontend image builds
-# from the frontend/ context and is unaffected by this file.)
+# Backend image context = repo root; 
+# runtime Dockerfile uses prebuilt bootJar (Gradle pre-run, cached);
+# include only backend/build/libs to keep context small/fast;
+# frontend builds from frontend/ and is unaffected;
 *
 !backend
 backend/*

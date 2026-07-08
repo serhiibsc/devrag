@@ -18,7 +18,8 @@ class QdrantHealthIndicatorTest {
     void upWhenListCollectionsSucceeds() {
         var client = mock(QdrantClient.class);
         when(client.listCollectionsAsync(any(Duration.class)))
-                .thenReturn(Futures.immediateFuture(List.of("devrag_oai_1536", "devrag_drama_1536")));
+                .thenReturn(
+                        Futures.immediateFuture(List.of("devrag_oai_1536", "devrag_drama_1536")));
 
         var health = new QdrantHealthIndicator(client).health();
 

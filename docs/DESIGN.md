@@ -33,9 +33,9 @@ The load-bearing rules of the codebase; several are enforced by tests (`Modulari
 6. **Servlet stack only.** No WebFlux; streaming via `SseEmitter`.
 7. **No conversational state in the MCP transport layer**, even when Streamable HTTP supports sessions.
 8. **Chunks are `org.springframework.ai.document.Document`** — no custom Chunk type; metadata schema lives in `Document.metadata` (§5).
-9. **Vector writes go through Spring AI `VectorStore.add()`** — no direct `io.qdrant:client` write calls.
+9. **Vector writes go through the `VectorStoreWriter` facade.** Dense corpora write via Spring AI `VectorStore.add()`; **hybrid (`_h`) collections are the one documented exception** (ADR-017 D3) — `ingest.hybrid.enabled=true` routes the same facade to the raw-client named-vector upsert (`HybridUpsertWriter`), with payload byte-parity locked by `PayloadCodec`/`PayloadCodecParityTest`. No other direct `io.qdrant:client` write calls.
 10. **Deterministic point IDs.** Skip embedding if Qdrant already holds the ID. Point ID = `UUID.nameUUIDFromBytes((file_path + ":" + chunk_index))` (RFC 4122 v3 / MD5, Qdrant-compatible).
-11. **`EmbedDimGuard`** (`@PostConstruct`) asserts `EmbeddingModel.dimensions()` == collection dim; boot fails on mismatch. Disable via `ingest.embed-guard.enabled=false` only for DLT testing.
+11. **`EmbedDimGuard`** (`@PostConstruct`) asserts `EmbeddingModel.dimensions()` == collection dim (the `_<dim>` name suffix, tolerating the hybrid `_h` suffix after it); boot fails on mismatch. Disable via `ingest.embed-guard.enabled=false` only for DLT testing.
 12. **Kafka producer:** `enable.idempotence=true, acks=all`. **Consumer:** `ackMode=MANUAL_IMMEDIATE`, ack after the Qdrant write.
 13. **DLT topic name is `{topic}.dlt`** (dot separator) — custom `DeadLetterPublishingRecoverer` destination resolver (Spring's default `-dlt` is wrong).
 14. **LLM never returns URLs/sections/metadata** — only text + 0-based source indices; `Citation` records are hydrated server-side from retrieved `Document`s.
@@ -43,6 +43,7 @@ The load-bearing rules of the codebase; several are enforced by tests (`Modulari
 16. **MCP tool classes (`com.devrag.api.mcp.*`) pass the `@Qualifier("mcpStateless")` `ChatClient`** to `RagService.answer(...)`, never the `@Primary` (memory) bean. Enforced by `McpToolArchitectureTest` (ArchUnit).
 17. **`mcp-stdio` profile bans stdout output** (`banner-mode=off`, console → stderr). Stdout is reserved for MCP JSON-RPC framing.
 18. **`sensitivity`-tagged retrieval.** Every chunk carries `sensitivity: high|low` — a security boundary (gates surfacing) and a Qdrant payload-filter input. Sensitive content is answered `surface-and-cite` only (ADR-009), never editorialized.
+19. **Hybrid sparse encoding is deterministic and shared.** Ingest and query both encode through `common.sparse.SparseVectorEncoder` (`Locale.ROOT` lowercase → Unicode letter/digit tokens → FNV-1a 32 over UTF-8 → term frequencies) — byte-identical, pinned by `SparseVectorEncoderTest`. Any change to tokenization/hashing silently zeroes the sparse arm until every `_h` collection is re-ingested. Hybrid scores are RRF ordinals: the cosine `similarity-threshold` never applies to hybrid corpora (top-K cut only).
 
 ## 2. Query routing (ADR-013)
 

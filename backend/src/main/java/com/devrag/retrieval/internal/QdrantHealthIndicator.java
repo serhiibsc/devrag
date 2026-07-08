@@ -2,7 +2,6 @@ package com.devrag.retrieval.internal;
 
 import io.qdrant.client.QdrantClient;
 import java.time.Duration;
-import java.util.List;
 import java.util.concurrent.ExecutionException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.health.contributor.Health;
@@ -30,7 +29,7 @@ class QdrantHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try {
-            List<String> collections = qdrantClient.listCollectionsAsync(TIMEOUT).get();
+            var collections = qdrantClient.listCollectionsAsync(TIMEOUT).get();
             return Health.up().withDetail("collections", collections.size()).build();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

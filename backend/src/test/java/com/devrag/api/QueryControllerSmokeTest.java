@@ -158,7 +158,7 @@ class QueryControllerSmokeTest {
                                         "quarkus_ref", "3.36.0",
                                         "chunk_index", 0))));
 
-        String cannedJson =
+        var cannedJson =
                 "{\"answer\":\"Use quarkus.http.ssl-* properties.\",\"citedSourceIndices\":[1]}";
         // ChatClient internally calls ChatModel.getOptions().mutate() (renamed from
         // getDefaultOptions() in Spring AI 2.0 RC) — Mockito default null would NPE; stub real
@@ -202,14 +202,14 @@ class QueryControllerSmokeTest {
                                 "{\"answer\":\"Yes, the same key-store applies.\","
                                         + "\"citedSourceIndices\":[]}"));
 
-        String sessionId = "mem-smoke-1";
+        var sessionId = "mem-smoke-1";
         perform(sessionId, "How do I configure SSL in Quarkus?");
         perform(sessionId, "Does that also cover TLS?");
 
-        ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+        var prompts = ArgumentCaptor.forClass(Prompt.class);
         verify(chatModel, times(2)).call(prompts.capture());
 
-        String secondPrompt = promptText(prompts.getAllValues().get(1));
+        var secondPrompt = promptText(prompts.getAllValues().get(1));
         assertThat(secondPrompt)
                 .as("second prompt should carry the first turn from memory")
                 .contains("How do I configure SSL in Quarkus?")

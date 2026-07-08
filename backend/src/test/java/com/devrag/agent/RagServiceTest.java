@@ -12,9 +12,11 @@ import com.devrag.agent.internal.answer.RagMetrics;
 import com.devrag.agent.internal.answer.RagPromptBuilder;
 import com.devrag.agent.internal.answer.SseAnswerStreamer;
 import com.devrag.agent.internal.citation.CitationHydrator;
+import com.devrag.agent.internal.routing.FilterExtractor;
 import com.devrag.agent.internal.routing.PreRetrievalClassificationAdvisor;
 import com.devrag.agent.internal.routing.QueryContextualizer;
 import com.devrag.common.QueryRequest;
+import com.devrag.retrieval.FilterSpec;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +53,7 @@ class RagServiceTest {
     @Mock PreRetrievalClassificationAdvisor classificationAdvisor;
     @Mock MessageChatMemoryAdvisor memoryAdvisor;
     @Mock QueryContextualizer queryContextualizer;
+    @Mock FilterExtractor filterExtractor;
     @Mock ConversationService conversationService;
 
     CitationHydrator citationHydrator =
@@ -64,9 +67,14 @@ class RagServiceTest {
         lenient()
                 .when(queryContextualizer.contextualize(anyString(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(filterExtractor.extract(anyString())).thenReturn(FilterSpec.none());
         var promptBuilder =
                 new RagPromptBuilder(
-                        ragAdvisor, classificationAdvisor, memoryAdvisor, queryContextualizer);
+                        ragAdvisor,
+                        classificationAdvisor,
+                        memoryAdvisor,
+                        queryContextualizer,
+                        filterExtractor);
         var sseStreamer =
                 new SseAnswerStreamer(
                         promptBuilder,
@@ -139,7 +147,7 @@ class RagServiceTest {
 
     @Test
     void multihopMetadata_presentWhenEnabled() {
-        Map<String, Object> ctx =
+        var ctx =
                 Map.of(
                         com.devrag.agent.MultihopKeys.CTX_ENABLED,
                         true,
@@ -206,7 +214,7 @@ class RagServiceTest {
                         clientResponse("ssl config [1].", List.of()),
                         clientResponse("\nCITED: [1]", List.of(doc))));
 
-        List<ServerSentEvent<String>> events =
+        var events =
                 ragService
                         .streamAnswer(new QueryRequest("How do I enable SSL?", null), chatClient)
                         .collectList()
@@ -216,7 +224,7 @@ class RagServiceTest {
         // The contract is the reassembled prose, not the token-chunk boundaries: the streamer holds
         // back a short tail to guard a `CITED:` marker split across deltas, so it re-chunks the
         // stream. Joining the token events must reproduce the prose, with the CITED line stripped.
-        String prose =
+        var prose =
                 events.stream()
                         .filter(e -> "token".equals(e.event()))
                         .map(ServerSentEvent::data)
@@ -224,7 +232,7 @@ class RagServiceTest {
         assertThat(prose).isEqualTo("Use the ssl config [1].");
         assertThat(events).noneMatch(e -> e.data() != null && e.data().contains("CITED"));
         // Terminal event is the hydrated citations payload.
-        ServerSentEvent<String> last = events.get(events.size() - 1);
+        var last = events.get(events.size() - 1);
         assertThat(last.event()).isEqualTo("citations");
         assertThat(last.data()).contains("SSL Guide").contains("https://example/ssl.adoc");
         assertThat(events).extracting(ServerSentEvent::event).doesNotContain("warning", "error");
@@ -234,7 +242,7 @@ class RagServiceTest {
     void streamAnswer_missingCitedLine_emitsEmptyCitations_andWarning() {
         stubStream(List.of(clientResponse("An answer with no citation line.", List.of())));
 
-        List<ServerSentEvent<String>> events =
+        var events =
                 ragService
                         .streamAnswer(new QueryRequest("missing", null), chatClient)
                         .collectList()
@@ -252,7 +260,7 @@ class RagServiceTest {
                         clientResponse("Some answer [1].", List.of()),
                         clientResponse("\nCITED: [abc]", List.of())));
 
-        List<ServerSentEvent<String>> events =
+        var events =
                 ragService
                         .streamAnswer(new QueryRequest("malformed", null), chatClient)
                         .collectList()
@@ -299,7 +307,7 @@ class RagServiceTest {
                         clientResponse("Set it to false [1].", List.of()),
                         clientResponse("\nCITED: []", List.of())));
 
-        List<ServerSentEvent<String>> events =
+        var events =
                 ragService
                         .streamAnswer(new QueryRequest("how do I disable them?", null), chatClient)
                         .collectList()
@@ -317,7 +325,7 @@ class RagServiceTest {
     void streamAnswer_noInterpretedEvent_whenNotRewritten() {
         stubStream(List.of(clientResponse("An answer [1].\nCITED: []", List.of())));
 
-        List<ServerSentEvent<String>> events =
+        var events =
                 ragService
                         .streamAnswer(new QueryRequest("standalone", null), chatClient)
                         .collectList()
@@ -329,13 +337,13 @@ class RagServiceTest {
 
     private static void assertCitationWarning(List<ServerSentEvent<String>> events) {
         assertThat(events).extracting(ServerSentEvent::event).contains("citations", "warning");
-        ServerSentEvent<String> citations =
+        var citations =
                 events.stream()
                         .filter(e -> "citations".equals(e.event()))
                         .findFirst()
                         .orElseThrow();
         assertThat(citations.data()).isEqualTo("[]");
-        ServerSentEvent<String> warning =
+        var warning =
                 events.stream().filter(e -> "warning".equals(e.event())).findFirst().orElseThrow();
         assertThat(warning.data()).isEqualTo("citation-line-missing");
     }
@@ -353,8 +361,7 @@ class RagServiceTest {
     private void stubStream(List<ChatClientResponse> responses) {
         when(chatClient.prompt()).thenReturn(chatClientRequestSpec);
         @SuppressWarnings("unchecked")
-        Class<Consumer<ChatClient.AdvisorSpec>> consumerClass =
-                (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
+        var consumerClass = (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
         when(chatClientRequestSpec.advisors(any(consumerClass))).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.system(anyString())).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.user(anyString())).thenReturn(chatClientRequestSpec);
@@ -384,8 +391,7 @@ class RagServiceTest {
         // RagService now calls .advisors(Consumer<AdvisorSpec>); the consumer body is exercised in
         // production, but for unit tests we just need a stub that returns the same spec.
         @SuppressWarnings("unchecked")
-        Class<Consumer<ChatClient.AdvisorSpec>> consumerClass =
-                (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
+        var consumerClass = (Class<Consumer<ChatClient.AdvisorSpec>>) (Class<?>) Consumer.class;
         when(chatClientRequestSpec.advisors(any(consumerClass))).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.system(anyString())).thenReturn(chatClientRequestSpec);
         when(chatClientRequestSpec.user(anyString())).thenReturn(chatClientRequestSpec);

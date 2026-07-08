@@ -54,7 +54,7 @@ class FolgerTeiParserTest {
 
     @Test
     void parsesDialogueSpeechWithMetadata() {
-        RawCorpusDocument dialogue =
+        var dialogue =
                 parse().stream()
                         .filter(d -> "dialogue".equals(d.metadata().get("line_type")))
                         .findFirst()
@@ -82,7 +82,7 @@ class FolgerTeiParserTest {
     @Test
     void buildsPerLineIndexWithAscendingOffsets() {
         // A 2-line speech: line 1 "Alpha beta." (offset 0), line 2 "Gamma." (offset 11).
-        String tei =
+        var tei =
                 """
                 <?xml version="1.0" encoding="utf-8"?>
                 <TEI xmlns="http://www.tei-c.org/ns/1.0">
@@ -102,7 +102,11 @@ class FolgerTeiParserTest {
                                 new ByteArrayInputStream(tei.getBytes(StandardCharsets.UTF_8)),
                                 "s.xml");
 
-        var sp = docs.stream().filter(d -> d.metadata().containsKey("ftln_start")).findFirst().orElseThrow();
+        var sp =
+                docs.stream()
+                        .filter(d -> d.metadata().containsKey("ftln_start"))
+                        .findFirst()
+                        .orElseThrow();
         assertThat(sp.text()).isEqualTo("Alpha beta.Gamma.");
         // Offsets into the speech body: "Alpha beta." is 11 chars → line 2 begins at 11.
         assertThat(sp.metadata()).containsEntry("line_index", "0:1.2.10;11:1.2.11");
@@ -110,7 +114,7 @@ class FolgerTeiParserTest {
 
     @Test
     void parsesStandaloneStageDirectionWithoutCharacterOrFtln() {
-        RawCorpusDocument stage =
+        var stage =
                 parse().stream()
                         .filter(d -> "stage_direction".equals(d.metadata().get("line_type")))
                         .findFirst()

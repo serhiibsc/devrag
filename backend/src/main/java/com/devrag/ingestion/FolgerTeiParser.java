@@ -45,10 +45,10 @@ final class FolgerTeiParser {
 
     private List<RawCorpusDocument> doParse(InputStream in, String playFile)
             throws XMLStreamException {
-        XMLStreamReader r = newReader(in);
+        var r = newReader(in);
 
-        List<RawCorpusDocument> docs = new ArrayList<>();
-        Map<String, String> cast = new HashMap<>();
+        var docs = new ArrayList<RawCorpusDocument>();
+        var cast = new HashMap<String, String>();
         String play = playFile;
         boolean titleCaptured = false;
         @Nullable String act = null;
@@ -62,22 +62,22 @@ final class FolgerTeiParser {
         @Nullable String spWho = null;
         @Nullable Integer spFtln = null;
         @Nullable String spLoc = null;
-        StringBuilder spText = new StringBuilder();
+        var spText = new StringBuilder();
         // Per-line index "off:a.s.l;off:a.s.l;…" — each line's start offset into spText + its
         // locator, for a query-time lookup from a quoted phrase's offset to its exact line.
-        StringBuilder spLineIndex = new StringBuilder();
+        var spLineIndex = new StringBuilder();
 
         // current standalone <stage>
         boolean inStage = false;
         @Nullable String stageId = null;
-        StringBuilder stageText = new StringBuilder();
+        var stageText = new StringBuilder();
 
         boolean inLeaf = false; // immediately inside a <w>/<c>/<pc> whose text we keep
 
         while (r.hasNext()) {
             int event = r.next();
             if (event == XMLStreamConstants.START_ELEMENT) {
-                String name = r.getLocalName();
+                var name = r.getLocalName();
                 switch (name) {
                     case "title" -> {
                         if (!titleCaptured) {
@@ -94,7 +94,7 @@ final class FolgerTeiParser {
                     case "div1" -> act = nOf(r, "act", act);
                     case "div2" -> scene = nOf(r, "scene", scene);
                     case "div" -> {
-                        String type = attr(r, "type");
+                        var type = attr(r, "type");
                         if ("act".equals(type)) {
                             act = attr(r, "n");
                         } else if ("scene".equals(type)) {
@@ -114,7 +114,7 @@ final class FolgerTeiParser {
                     case "speaker" -> inSpeaker = true;
                     case "milestone" -> {
                         if (inSp && "ftln".equals(attr(r, "unit"))) {
-                            String n = attr(r, "n"); // act.scene.line, e.g. "3.1.64"
+                            var n = attr(r, "n"); // act.scene.line, e.g. "3.1.64"
                             if (spFtln == null) { // first milestone = the speech head
                                 spFtln = parseFtln(xmlId(r));
                                 spLoc = n;
@@ -191,14 +191,14 @@ final class FolgerTeiParser {
             StringBuilder text,
             StringBuilder lineIndex,
             Map<String, String> cast) {
-        String raw = text.toString();
-        String body = raw.strip();
+        var raw = text.toString();
+        var body = raw.strip();
         if (body.isEmpty() || who == null) {
             return;
         }
-        String id = firstId(who);
+        var id = firstId(who);
         String display = cast.getOrDefault(id, deriveName(id));
-        Map<String, Object> meta = new HashMap<>();
+        var meta = new HashMap<String, Object>();
         meta.put("file_path", playFile + "#" + (spId == null ? id : spId));
         meta.put("play", play);
         meta.put("character", display.toUpperCase(Locale.ROOT));
@@ -212,7 +212,7 @@ final class FolgerTeiParser {
         // Shift each line offset left by the leading whitespace strip() removed, so offsets align
         // with the stored (and, for a single-chunk speech, chunked) body — enabling a query-time
         // lookup from a quoted phrase's offset to its exact line (line-accurate citation anchor).
-        String lineIdx =
+        var lineIdx =
                 shiftLineOffsets(lineIndex.toString(), raw.length() - raw.stripLeading().length());
         if (!lineIdx.isEmpty()) {
             meta.put("line_index", lineIdx);
@@ -225,8 +225,8 @@ final class FolgerTeiParser {
         if (rawIndex.isEmpty() || lead == 0) {
             return rawIndex;
         }
-        StringBuilder out = new StringBuilder();
-        for (String pair : rawIndex.split(";")) {
+        var out = new StringBuilder();
+        for (var pair : rawIndex.split(";")) {
             int colon = pair.indexOf(':');
             if (colon < 0) {
                 continue;
@@ -248,11 +248,11 @@ final class FolgerTeiParser {
             @Nullable String act,
             @Nullable String scene,
             StringBuilder text) {
-        String body = text.toString().strip();
+        var body = text.toString().strip();
         if (body.isEmpty()) {
             return;
         }
-        Map<String, Object> meta = new HashMap<>();
+        var meta = new HashMap<String, Object>();
         meta.put("file_path", playFile + "#" + (stageId == null ? "stage" : stageId));
         meta.put("play", play);
         putIfPresent(meta, "act", act);
@@ -343,7 +343,7 @@ final class FolgerTeiParser {
     }
 
     private static XMLStreamReader newReader(InputStream in) throws XMLStreamException {
-        XMLInputFactory factory = XMLInputFactory.newInstance();
+        var factory = XMLInputFactory.newInstance();
         // XXE hardening: no DTDs, no external entities (Folger files declare neither).
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);

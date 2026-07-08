@@ -1,4 +1,4 @@
-@ApplicationModule(allowedDependencies = {"common"})
+@ApplicationModule(allowedDependencies = {"common", "common :: sparse"})
 @NullMarked
 package com.devrag.retrieval;
 

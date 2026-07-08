@@ -2,7 +2,7 @@ import { API_BASE_URL } from './api'
 import type { ConversationMessage, ConversationSummary } from './types'
 
 // Browser-scoped conversation API. Every call carries X-Browser-Id so a browser only ever sees
-// (and can delete) the conversations it created. Mirrors the fetch style in lib/admin.ts.
+// (and can delete) the conversations it created.
 const BASE = `${API_BASE_URL}/api/conversations`
 
 function browserHeaders(browserId: string): HeadersInit {

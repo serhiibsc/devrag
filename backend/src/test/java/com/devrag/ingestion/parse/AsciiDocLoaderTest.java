@@ -38,10 +38,10 @@ class AsciiDocLoaderTest {
 
     @Test
     void walksAstIntoAnchoredSections(@TempDir Path docsDir) throws IOException {
-        Path file = docsDir.resolve("cors.adoc");
+        var file = docsDir.resolve("cors.adoc");
         Files.writeString(file, ADOC, StandardCharsets.UTF_8);
 
-        LoadedDoc doc = loader.load(file, docsDir);
+        var doc = loader.load(file, docsDir);
 
         // file_path / sourceUrl stay eval-safe: bare .adoc path + bare GitHub file URL (no
         // fragment).
@@ -58,10 +58,10 @@ class AsciiDocLoaderTest {
         assertThat(doc.sections().stream().map(DocSection::anchor))
                 .containsExactly("", "when-to-accept-all-origins", "configuration-reference");
 
-        DocSection preamble = doc.sections().get(0);
+        var preamble = doc.sections().get(0);
         assertThat(preamble.text()).contains("Intro preamble about cross origin requests");
 
-        DocSection acceptAll = doc.sections().get(1);
+        var acceptAll = doc.sections().get(1);
         assertThat(acceptAll.text())
                 .contains("When to accept all origins")
                 .contains("Accept all origins only in development")

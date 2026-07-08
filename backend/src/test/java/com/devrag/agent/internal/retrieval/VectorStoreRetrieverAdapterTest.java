@@ -127,7 +127,7 @@ class VectorStoreRetrieverAdapterTest {
     @Test
     void readsFilterFromContext() {
         stubRetrieve();
-        var filter = new FilterSpec("HAMLET", null, null, null);
+        var filter = new FilterSpec(List.of("HAMLET"), null, null, null);
 
         retriever().retrieve(queryWithContext(Map.of(CorpusKeys.CTX_FILTER, filter)));
 

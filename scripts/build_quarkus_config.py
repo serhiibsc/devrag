@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Prepare the Quarkus config-reference corpus data (the config-default gap).
 
-The Quarkus config default-value tables are generated at build time and are NOT in a git clone, so
-the AsciiDoc corpus can't answer "what's the default of quarkus.http.port?". quarkus.io renders them
-on the all-config page; this script fetches that page and groups the ~5000 properties by extension
-(~130 sections), writing one JSON doc per extension to `data/quarkus-config/config-reference.jsonl`.
-Each doc carries a `properties` array — one entry PER PROPERTY (its own `anchor` + `text`) — so
-`QuarkusConfigDocsSource` can emit one `DocSection` per property and the `Chunker` produces one
-chunk per property. A per-property chunk is a 100%-signal embedding ("quarkus.http.port … 8080"),
-so a precise "default of X" query ranks the right chunk #1 instead of a diluted 400-property blob.
-`source` is the fragment-less base URL; the Chunker appends `#<property-anchor>` per chunk.
+The Quarkus config default-value tables are build-time generated, so AsciiDoc cannot answer queries
+like "default quarkus.http.port”. This script
+- uses a cached /tmp copy if present; pass --refetch to force a fresh download
+- fetches quarkus.io’s all-config page
+- groups ~5000 properties into ~130 extension sections
+- writes one JSON doc per extension to `data/quarkus-config/config-reference.jsonl`
 
-Regenerate:  python3 scripts/build_quarkus_config.py
-(uses a cached /tmp copy if present; pass --refetch to force a fresh download).
+Each doc has a `properties` array with one entry per property (`anchor` + `text`), 
+enabling `QuarkusConfigDocsSource` to emit one `DocSection` the `Chunker` 
+to create one high-signal chunk per property (e.g., “quarkus.http.port = 8080”),
+so exact queries rank correctly; `source` is the base URL and the Chunker appends `#<anchor>`.
+
 Quarkus docs are Apache-2.0; the emitted `source` URLs attribute quarkus.io.
 """
 import json
@@ -48,18 +48,16 @@ def main() -> None:
         code = path_span.find("code")
         if not a or not code:
             continue
-        anchor = a["href"].lstrip("#")  # per-property, e.g. quarkus-vertx-http_quarkus-http-port
+        anchor = a["href"].lstrip("#")
         if "_" not in anchor:
             continue
-        section = anchor.split("_", 1)[0]  # e.g. quarkus-vertx-http
+        section = anchor.split("_", 1)[0]
         prop = code.get_text(strip=True)
         row = path_span.find_parent("tr")
-        # Row text carries name + type + default (${prop:default}) + description; collapse whitespace.
         row_text = re.sub(r"\s+", " ", row.get_text(" ", strip=True)) if row else prop
         sec = sections.setdefault(section, {"seen": set(), "properties": []})
         if prop not in sec["seen"]:
             sec["seen"].add(prop)
-            # One entry per property: its own deep-link anchor + self-contained row text.
             sec["properties"].append({"anchor": anchor, "text": row_text})
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +70,7 @@ def main() -> None:
                     {
                         "section": section,
                         "title": title,
-                        "url": URL,  # fragment-less base; per-property anchors live on each property
+                        "url": URL,
                         "properties": sec["properties"],
                     },
                     ensure_ascii=False,

@@ -24,7 +24,7 @@ class ClassifierSmokeRunner implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        String raw = classifierChatClient.prompt().user("Is Quarkus reactive?").call().content();
+        var raw = classifierChatClient.prompt().user("Is Quarkus reactive?").call().content();
         log.info("classifier-smoke raw='{}'", raw);
     }
 }

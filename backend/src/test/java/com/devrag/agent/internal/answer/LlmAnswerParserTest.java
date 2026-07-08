@@ -38,7 +38,8 @@ class LlmAnswerParserTest {
                 parser.parse(
                         response(
                                 "The provided sources do not cover this topic.  "
-                                        + "{\"answer\":\"The provided sources do not cover this topic.\",\"citedSourceIndices\":[]}"));
+                                        + "{\"answer\":\"The provided sources do not cover this"
+                                        + " topic.\",\"citedSourceIndices\":[]}"));
 
         assertThat(parsed.answer()).isEqualTo("The provided sources do not cover this topic.");
         assertThat(parsed.answer()).doesNotContain("{").doesNotContain("citedSourceIndices");

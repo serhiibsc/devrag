@@ -13,11 +13,10 @@ streaming endpoint `POST /api/query/stream` (SSE over `fetch` + `ReadableStream`
 
 ```bash
 npm install
-npm run dev        # Vite dev server on http://localhost:5173
+npm run dev       
 ```
 
-The backend must be running and CORS-allowing this origin (the API default
-`CORS_ALLOWED_ORIGIN` is `http://localhost:5173`). See the repo root README.
+The API default `CORS_ALLOWED_ORIGIN` is `http://localhost:5173`).
 
 ## Build
 

@@ -15,6 +15,7 @@ import com.devrag.ingestion.write.VectorStoreWriter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -25,7 +26,8 @@ class ChunkProcessorTest {
     private final IngestMetrics metrics = new IngestMetrics(registry);
     private final ResilientEmbeddingWriter embeddingWriter = mock(ResilientEmbeddingWriter.class);
     private final VectorStore vectorStore = mock(VectorStore.class);
-    private final VectorStoreWriter writer = new VectorStoreWriter(vectorStore, metrics);
+    private final VectorStoreWriter writer =
+            new VectorStoreWriter(vectorStore, metrics, Optional.empty());
     private final ChunkProcessor processor = new ChunkProcessor(embeddingWriter, writer, metrics);
 
     private static Document doc() {

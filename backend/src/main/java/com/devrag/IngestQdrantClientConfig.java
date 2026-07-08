@@ -3,7 +3,6 @@ package com.devrag;
 import io.grpc.ChannelCredentials;
 import io.grpc.Grpc;
 import io.grpc.InsecureChannelCredentials;
-import io.grpc.ManagedChannel;
 import io.grpc.TlsChannelCredentials;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
@@ -40,15 +39,14 @@ class IngestQdrantClientConfig {
             @Value("${spring.ai.vectorstore.qdrant.use-tls:false}") boolean useTls) {
         ChannelCredentials credentials =
                 useTls ? TlsChannelCredentials.create() : InsecureChannelCredentials.create();
-        ManagedChannel channel =
+        var channel =
                 Grpc.newChannelBuilderForAddress(host, port, credentials)
                         .keepAliveTime(30, TimeUnit.SECONDS)
                         .keepAliveTimeout(10, TimeUnit.SECONDS)
                         .keepAliveWithoutCalls(true)
                         .idleTimeout(2, TimeUnit.HOURS)
                         .build();
-        QdrantGrpcClient.Builder grpc =
-                QdrantGrpcClient.newBuilder(channel).withTimeout(Duration.ofSeconds(60));
+        var grpc = QdrantGrpcClient.newBuilder(channel).withTimeout(Duration.ofSeconds(60));
         if (!apiKey.isBlank()) {
             grpc = grpc.withApiKey(apiKey);
         }

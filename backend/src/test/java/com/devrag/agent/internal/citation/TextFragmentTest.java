@@ -9,12 +9,12 @@ class TextFragmentTest {
     @Test
     void shortOverlap_encodedAsSingleTextStart() {
         // 8 shared words (≤ the inline cap) → one contiguous text term, no comma.
-        String answer = "The CORS filter rejects requests from untrusted origins.";
-        String chunk =
+        var answer = "The CORS filter rejects requests from untrusted origins.";
+        var chunk =
                 "Quarkus CORS support: the CORS filter rejects requests from untrusted origins before"
                         + " they reach your endpoint.";
 
-        String directive = TextFragment.directive(answer, chunk);
+        var directive = TextFragment.directive(answer, chunk);
 
         assertThat(directive)
                 .isNotNull()
@@ -26,13 +26,13 @@ class TextFragmentTest {
 
     @Test
     void longOverlap_encodedAsStartCommaEnd() {
-        String span =
+        var span =
                 "Othello is a Moorish general in the service of the Venetian state who commands the"
                         + " defence of Cyprus against the Turkish fleet";
-        String answer = "In the play, " + span + ".";
-        String chunk = "Dramatis personae. " + span + ", and he is newly married to Desdemona.";
+        var answer = "In the play, " + span + ".";
+        var chunk = "Dramatis personae. " + span + ", and he is newly married to Desdemona.";
 
-        String directive = TextFragment.directive(answer, chunk);
+        var directive = TextFragment.directive(answer, chunk);
 
         // Long run → first few + last few words; the only literal comma is the start,end separator.
         assertThat(directive)
@@ -46,8 +46,8 @@ class TextFragmentTest {
     @Test
     void belowWordThreshold_returnsNull() {
         // Only "the vector store" overlaps — 3 words, under the 4-word floor.
-        String answer = "Embeddings live in the vector store somewhere.";
-        String chunk = "The vector store is Qdrant in this project.";
+        var answer = "Embeddings live in the vector store somewhere.";
+        var chunk = "The vector store is Qdrant in this project.";
 
         assertThat(TextFragment.directive(answer, chunk)).isNull();
     }
@@ -64,9 +64,9 @@ class TextFragmentTest {
     @Test
     void inlineCitationMarkers_strippedBeforeMatching() {
         // The [1]/[2] markers sit inside the quoted run; stripping them keeps the run contiguous.
-        String answer =
+        var answer =
                 "Quarkus uses a deterministic point id [1] computed from the file path [2] and index.";
-        String chunk =
+        var chunk =
                 "Ingestion stamps a deterministic point id computed from the file path and index so"
                         + " re-runs are idempotent.";
 
@@ -78,8 +78,8 @@ class TextFragmentTest {
 
     @Test
     void matchIsCaseAndPunctuationInsensitive_butPhraseIsVerbatim() {
-        String answer = "it explains that virtual threads, not webflux, carry the streaming path";
-        String chunk =
+        var answer = "it explains that virtual threads, not webflux, carry the streaming path";
+        var chunk =
                 "Servlet stack only: Virtual threads, not WebFlux, carry the streaming path here.";
 
         // Verbatim casing from the chunk is preserved in the emitted phrase.
@@ -93,11 +93,11 @@ class TextFragmentTest {
     void encodesReservedDelimiterCharacters() {
         // A hyphen and comma inside the run must be percent-encoded so they aren't read as
         // text-directive delimiters.
-        String span = "the multi-hop retrieval, fusion, and re-ranking pipeline runs per query";
-        String answer = "Here " + span + " end.";
-        String chunk = "Design note: " + span + " before synthesis.";
+        var span = "the multi-hop retrieval, fusion, and re-ranking pipeline runs per query";
+        var answer = "Here " + span + " end.";
+        var chunk = "Design note: " + span + " before synthesis.";
 
-        String directive = TextFragment.directive(answer, chunk);
+        var directive = TextFragment.directive(answer, chunk);
 
         assertThat(directive).isNotNull().contains("multi%2Dhop").contains("%2C");
         // A literal comma only ever appears as the start,end separator — interior commas are

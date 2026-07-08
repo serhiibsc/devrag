@@ -50,6 +50,47 @@ Web-less boot stays up — **Ctrl-C after `Ingestion complete`**. Ingest is idem
 point IDs), so an interrupted run just fills gaps on re-run. `EmbedDimGuard` asserts the collection's
 `_<dim>` suffix against the model at boot, so a wrong dim fails fast.
 
+## Hybrid (dense + BM25) blue-green migration — ADR-017 D3
+
+One corpus at a time: re-ingest into `_h` → validate → flip serving → retire. The live collection is
+never touched. All three flags are required — `HybridUpsertWriter` fails fast on a non-`_h`
+collection, and a forgotten `initialize-schema=false` mis-creates a dense-only collection (also
+caught, loudly, at boot).
+
+```bash
+# 1. Re-ingest drama into the hybrid collection (local; ~6.7k chunks, free via Ollama)
+java -jar backend/build/libs/backend.jar \
+  --spring.profiles.active=local,produce --spring.main.web-application-type=none \
+  --ingest.corpus=drama --ingest.drama.dir=data/folger \
+  --ingest.hybrid.enabled=true \
+  --spring.ai.vectorstore.qdrant.collection-name=devrag_drama_1024_h \
+  --spring.ai.vectorstore.qdrant.initialize-schema=false 2>&1 | tee logs/ingest-drama-hybrid-local.log
+
+# 2. Validate: point count matches the dense collection, then dense-vs-hybrid recall
+curl -s http://localhost:6333/collections/devrag_drama_1024_h | python3 -m json.tool | grep points_count
+./gradlew :backend:test --tests 'com.devrag.eval.ShakespeareEvalTest.retrievalRecallDiagnostic' \
+  -PrunEval --no-configuration-cache
+# ... plus a manual search_docs spot-check ("to thine own self be true") — see MCP verification.
+
+# 3. Flip serving: add the corpus to app.rag.hybrid.corpora (application yml / env)
+#    APP_RAG_HYBRID_CORPORA=drama   — hybrid corpora ignore the cosine floor (RRF scores), top-K only.
+
+# 4. Retire the old collection once the flip has soaked
+curl -X DELETE http://localhost:6333/collections/devrag_drama_1024
+```
+
+Quarkus follows the same steps with `--ingest.corpus=quarkus` and
+`devrag_quarkus_1024_h` (hybrid naming is uniform — no legacy `bge_m3`/`oai` token). **Cloud:**
+same `localai`-profile pattern as "Cloud corpus ingest" below with the `_h` overrides — but first
+verify the managed Qdrant cluster is ≥ 1.10 (server-side RRF + IDF; unpinned, check the cloud
+console). The sparse encoder is pinned (`SparseVectorEncoderTest`) — if it ever changes, every `_h`
+collection must be re-ingested.
+
+> **Quarkus ingest count check (bitten 2026-07-08):** the log must say `Quarkus corpus loaded:
+> 438 docs` (+129 config sections → ~8028 chunks). Fewer means a STALE PARTIAL clone cache —
+> macOS purges `/var/folders` temp files idle >3 days and the cloner only checks the directory
+> exists. Purge and re-run (idempotent): `rm -rf "${TMPDIR}devrag-corpus"`.
+
 ## Cleanup / reset
 
 ```bash
@@ -146,24 +187,61 @@ Federation — no SA-key JSON in the repo). All managed services are free-tier.
 
 | Service | What | Deploy |
 |---|---|---|
-| `devrag-api` | Spring Boot bootJar in a runtime-only image (+ AppCDS for cold starts) | **auto on push to `main`** — [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) |
-| `devrag-ui` | React bundle on nginx; `VITE_API_BASE_URL` baked in at build | manual (below) |
+| `devrag-api` | Spring Boot bootJar in a runtime-only image (+ AppCDS for cold starts) | **auto on push to `main`** — [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) (`deploy-api` job) |
+| `devrag-ui` | React bundle on nginx; `VITE_API_BASE_URL` baked in at build | **auto on push to `main`** — same workflow (`deploy-ui` job, SHA-tagged image) |
 
 ```bash
-git push origin main                                         # → API builds + deploys (~5–7 min)
+git push origin main    # → API + UI build and deploy in parallel (~5–7 min)
+```
 
+Manual UI fallback (e.g. workflow outage; note it uses the mutable `:v1` tag, not the SHA scheme):
+
+```bash
 PROJECT=$(gcloud config get-value project)                   # resolve project so an unset var can't yield a bad image path
 gcloud builds submit --config deploy/cloudbuild-ui.yaml .    # build + push UI image
 gcloud run deploy devrag-ui --region=europe-west1 \
   --image="europe-west1-docker.pkg.dev/$PROJECT/devrag/devrag-ui:v1"
 ```
 
+### One-time CI/CD bootstrap (Workload Identity Federation)
+
+Keyless deploys — GitHub Actions impersonates a deployer SA via WIF, no SA-key JSON in the repo. Run
+once with `PROJECT`, `PNUM` (project number), and `REPO=<owner>/<repo>` set (the new SA can take a few
+seconds to propagate before the IAM bindings resolve):
+
+```bash
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com iam.googleapis.com
+
+# Deployer SA + roles: deploy Cloud Run, push images, act as the runtime SA (devrag-run)
+gcloud iam service-accounts create devrag-deployer --display-name="GitHub Actions deployer"
+SA=devrag-deployer@$PROJECT.iam.gserviceaccount.com
+gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$SA" --role=roles/run.admin
+gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$SA" --role=roles/artifactregistry.writer
+gcloud iam service-accounts add-iam-policy-binding devrag-run@$PROJECT.iam.gserviceaccount.com \
+  --member="serviceAccount:$SA" --role=roles/iam.serviceAccountUser
+
+# WIF pool + GitHub OIDC provider, restricted to your repo
+gcloud iam workload-identity-pools create github --location=global --display-name=GitHub
+gcloud iam workload-identity-pools providers create-oidc github --location=global \
+  --workload-identity-pool=github --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --attribute-condition="assertion.repository=='$REPO'"
+gcloud iam service-accounts add-iam-policy-binding $SA --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PNUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+```
+
+Then set two GitHub repo **Variables** (Settings → Secrets and variables → Actions → Variables) that
+[deploy.yml](../.github/workflows/deploy.yml) reads:
+
+- `WIF_PROVIDER=projects/$PNUM/locations/global/workloadIdentityPools/github/providers/github`
+- `DEPLOYER_SA=devrag-deployer@$PROJECT.iam.gserviceaccount.com`
+
 ### Managed services + secrets
 
 - **Qdrant Cloud** — vectors (gRPC 6334 + TLS). `QDRANT_HOST` / `QDRANT_API_KEY`.
 - **Redis Cloud** — durable chat memory + conversation metadata (RediSearch + RedisJSON). `SPRING_DATA_REDIS_URL`.
 - Redpanda is **deferred** in cloud — the one-time ingest runs in-process (`ingest.async=false`), so serving never needs Kafka.
-- Secrets live in **Secret Manager**, injected as env vars. First-time GCP bootstrap: [deploy/setup-gcp-cicd.sh](../deploy/setup-gcp-cicd.sh).
+- Secrets live in **Secret Manager**, injected as env vars. First-time GCP bootstrap: see _One-time CI/CD bootstrap_ above.
 - The public API is unauthenticated → per-IP rate limit + a global Redis-backed daily quota return HTTP 429 (`app.security.public-api.*`), plus a small `--max-instances`.
 
 ### Cloud corpus ingest (one-time, per corpus)

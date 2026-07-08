@@ -29,4 +29,24 @@ class EmbedDimGuardTest {
 
         assertThatCode(guard::guard).doesNotThrowAnyException();
     }
+
+    @Test
+    void passesOnHybridCollectionWithMatchingDimBeforeSuffix() {
+        var model = mock(EmbeddingModel.class);
+        when(model.dimensions()).thenReturn(1024);
+        var guard = new EmbedDimGuard(model, "devrag_drama_1024_h");
+
+        assertThatCode(guard::guard).doesNotThrowAnyException();
+    }
+
+    @Test
+    void throwsOnHybridCollectionWithWrongDim() {
+        var model = mock(EmbeddingModel.class);
+        when(model.dimensions()).thenReturn(1536);
+        var guard = new EmbedDimGuard(model, "devrag_drama_1024_h");
+
+        assertThatThrownBy(guard::guard)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("EmbedDimGuard FAILED");
+    }
 }

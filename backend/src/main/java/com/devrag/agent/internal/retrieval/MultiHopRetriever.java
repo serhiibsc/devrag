@@ -83,7 +83,7 @@ public class MultiHopRetriever implements DocumentRetriever {
     }
 
     private List<Document> retrieveInternal(Query query) {
-        List<String> subQueries = subQueriesOf(query);
+        var subQueries = subQueriesOf(query);
         boolean enabled = Boolean.TRUE.equals(query.context().get(MultihopKeys.CTX_ENABLED));
 
         if (!enabled || subQueries.size() <= 1) {
@@ -128,14 +128,14 @@ public class MultiHopRetriever implements DocumentRetriever {
      * run.
      */
     private static String routingLabel(Query query) {
-        Object label = query.context().get(RoutingKeys.CTX_LABEL);
+        var label = query.context().get(RoutingKeys.CTX_LABEL);
         return label instanceof String s && !s.isBlank() ? s : "none";
     }
 
     /** Reads the sub-query list from context; tolerant of a missing/ill-typed value. */
     @SuppressWarnings("unchecked")
     private static List<String> subQueriesOf(Query query) {
-        Object raw = query.context().get(MultihopKeys.CTX_SUB_QUERIES);
+        var raw = query.context().get(MultihopKeys.CTX_SUB_QUERIES);
         return raw instanceof List<?> list ? (List<String>) list : List.of();
     }
 

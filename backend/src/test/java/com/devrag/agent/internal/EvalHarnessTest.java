@@ -7,7 +7,6 @@ import com.devrag.agent.RagService;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.routing.PreRetrievalPlanner;
 import com.devrag.common.QueryRequest;
-import com.devrag.common.QueryResponse;
 import com.devrag.eval.AnswerCorrectnessJudge;
 import com.devrag.eval.CellResult;
 import com.devrag.eval.EvalMetrics;
@@ -22,7 +21,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -70,21 +68,20 @@ class EvalHarnessTest {
     @Test
     void runAblationSweep() {
         // Fail fast (D9.4): require -Deval.date before any boot, not after.
-        String date = ResultsWriter.requireDate();
+        var date = ResultsWriter.requireDate();
 
-        List<EvalQuestion> questions = new EvalQuestionLoader().load(goldenSet());
+        var questions = new EvalQuestionLoader().load(goldenSet());
         // Answer-evaluated subset (C, D9.4): the curated goldenAnswer questions — deterministic,
         // and
         // the same set Day-10 faithfulness/relevance runs on. Spans broad/specific/compositional so
         // router & multi-hop latency deltas still show.
-        List<EvalQuestion> answerSubset =
-                questions.stream().filter(q -> q.goldenAnswer() != null).toList();
+        var answerSubset = questions.stream().filter(q -> q.goldenAnswer() != null).toList();
 
-        List<CellResult> results = new ArrayList<>();
+        var results = new ArrayList<CellResult>();
 
         // The 12 cells collapse to 8 context boots; only router-off/multihop-off contexts carry
         // multiple cells (the topK sweep). Order preserved for a stable run log.
-        Map<ContextKey, List<EvalVariant>> byContext =
+        var byContext =
                 EvalVariant.matrix().stream()
                         .collect(
                                 Collectors.groupingBy(
@@ -97,30 +94,30 @@ class EvalHarnessTest {
                                         Collectors.toList()));
 
         for (var entry : byContext.entrySet()) {
-            ContextKey key = entry.getKey();
+            var key = entry.getKey();
             log.info("booting eval context {}", key);
             try (ConfigurableApplicationContext ctx = boot(key)) {
-                PreRetrievalPlanner planner = ctx.getBean(PreRetrievalPlanner.class);
-                DocumentRetriever retriever = ctx.getBean(DocumentRetriever.class);
-                RagService rag = ctx.getBean(RagService.class);
-                ChatClient chatClient = ctx.getBean(ChatClient.class);
+                var planner = ctx.getBean(PreRetrievalPlanner.class);
+                var retriever = ctx.getBean(DocumentRetriever.class);
+                var rag = ctx.getBean(RagService.class);
+                var chatClient = ctx.getBean(ChatClient.class);
                 // Day-10 answer-quality judges (ADR-018): @Profile("eval")-gated beans, present
                 // because boot() activates the eval profile. Faithfulness + relevance are stock
                 // Spring AI evaluators; correctness is the bespoke reference-based judge.
-                Evaluators evaluators =
+                var evaluators =
                         new Evaluators(
                                 ctx.getBean(FactCheckingEvaluator.class),
                                 ctx.getBean(RelevancyEvaluator.class),
                                 ctx.getBean(AnswerCorrectnessJudge.class));
 
-                for (EvalVariant cell : entry.getValue()) {
+                for (var cell : entry.getValue()) {
                     // Retrieval probe — full question set.
-                    List<Double> recalls = new ArrayList<>();
-                    List<Double> rrs = new ArrayList<>();
-                    for (EvalQuestion q : questions) {
-                        List<String> rankedFiles =
+                    var recalls = new ArrayList<Double>();
+                    var rrs = new ArrayList<Double>();
+                    for (var q : questions) {
+                        var rankedFiles =
                                 retrievedFilePaths(planner, retriever, q.question(), cell.topK());
-                        Set<String> golden = Set.copyOf(q.goldenSourceIds());
+                        var golden = Set.copyOf(q.goldenSourceIds());
 
                         // K = the variant's retrieval depth: explicit topK for router-off cells,
                         // else the realized result count (router/multihop own the depth). Printed
@@ -143,9 +140,9 @@ class EvalHarnessTest {
 
                     // Full-pipeline probe — answer subset only: latency + tokens (D
                     // own-measurement) plus the three answer-quality judges (Day-10, ADR-018).
-                    List<AnswerSample> samples = new ArrayList<>();
-                    for (EvalQuestion q : answerSubset) {
-                        AnswerSample s =
+                    var samples = new ArrayList<AnswerSample>();
+                    for (var q : answerSubset) {
+                        var s =
                                 answerProbe(
                                         planner, retriever, rag, chatClient, evaluators, cell, q);
                         if (s != null) {
@@ -163,7 +160,7 @@ class EvalHarnessTest {
             }
         }
 
-        ReportMeta meta =
+        var meta =
                 new ReportMeta(
                         date,
                         "3.36.0",
@@ -176,7 +173,7 @@ class EvalHarnessTest {
             throw new IllegalStateException(
                     "No cells completed — every context failed (check infra / API credits above).");
         }
-        Path written = ResultsWriter.write(experimentsDir(), meta, results);
+        var written = ResultsWriter.write(experimentsDir(), meta, results);
         log.info(
                 "results written to {} ({}/{} cells completed)",
                 written,
@@ -187,7 +184,7 @@ class EvalHarnessTest {
     /** Aggregates one cell's per-question samples into a results row. */
     private static CellResult aggregate(
             EvalVariant cell, List<Double> recalls, List<Double> rrs, List<AnswerSample> samples) {
-        List<Long> latencies = samples.stream().map(AnswerSample::totalMs).toList();
+        var latencies = samples.stream().map(AnswerSample::totalMs).toList();
         double meanIn = meanInt(samples.stream().map(AnswerSample::inputTokens).toList());
         double meanOut = meanInt(samples.stream().map(AnswerSample::outputTokens).toList());
         return new CellResult(
@@ -245,7 +242,7 @@ class EvalHarnessTest {
         if (values.isEmpty()) {
             return 0L;
         }
-        List<Long> sorted = values.stream().sorted().toList();
+        var sorted = values.stream().sorted().toList();
         return sorted.get(sorted.size() / 2);
     }
 
@@ -263,13 +260,13 @@ class EvalHarnessTest {
     @Test
     void multihopRetrieval_isInvariantToCallTopK() {
         try (ConfigurableApplicationContext ctx = boot(new ContextKey("local", false, true))) {
-            PreRetrievalPlanner planner = ctx.getBean(PreRetrievalPlanner.class);
-            DocumentRetriever retriever = ctx.getBean(DocumentRetriever.class);
+            var planner = ctx.getBean(PreRetrievalPlanner.class);
+            var retriever = ctx.getBean(DocumentRetriever.class);
 
-            String compositional =
+            var compositional =
                     "How do I configure a datasource and use it with Hibernate ORM Panache?";
-            List<String> atThree = retrievedFilePaths(planner, retriever, compositional, 3);
-            List<String> atTen = retrievedFilePaths(planner, retriever, compositional, 10);
+            var atThree = retrievedFilePaths(planner, retriever, compositional, 3);
+            var atTen = retrievedFilePaths(planner, retriever, compositional, 10);
 
             assertThat(atThree).isEqualTo(atTen);
         }
@@ -306,17 +303,16 @@ class EvalHarnessTest {
             EvalQuestion q) {
         try {
             // (a) deterministic context — the docs the answer is grounded on.
-            List<Document> contextDocs =
-                    retrievedDocuments(planner, retriever, q.question(), cell.topK());
+            var contextDocs = retrievedDocuments(planner, retriever, q.question(), cell.topK());
 
             // (b) full pipeline answer + own-measured latency/tokens.
-            QueryRequest request = new QueryRequest(q.question(), cell.topK());
+            var request = new QueryRequest(q.question(), cell.topK());
             long start = System.nanoTime();
-            QueryResponse response = rag.answer(request, chatClient);
+            var response = rag.answer(request, chatClient);
             long totalMs = (System.nanoTime() - start) / 1_000_000;
             int inTokens = response.metadata().inputTokens();
             int outTokens = response.metadata().outputTokens();
-            String answer = response.answer();
+            var answer = response.answer();
 
             // (c) faithfulness, relevance, correctness — each guarded.
             boolean faithful =
@@ -342,7 +338,7 @@ class EvalHarnessTest {
                             cell,
                             q);
             // Correctness needs the reference; the subset guarantees it, but guard for safety.
-            String golden = q.goldenAnswer();
+            var golden = q.goldenAnswer();
             boolean correct =
                     golden != null
                             && passes(
@@ -426,11 +422,11 @@ class EvalHarnessTest {
             DocumentRetriever retriever,
             String questionText,
             @Nullable Integer topK) {
-        Map<String, Object> context = new HashMap<>();
+        var context = new HashMap<String, Object>();
         if (topK != null) {
             context.put(RoutingKeys.CTX_TOP_K, topK);
         }
-        Query query = Query.builder().text(questionText).context(context).build();
+        var query = Query.builder().text(questionText).context(context).build();
         query.context().putAll(planner.plan(query));
         return retriever.retrieve(query);
     }
@@ -469,9 +465,9 @@ class EvalHarnessTest {
 
     /** Repo-root doc artifact; tests run from backend/, so walk up to find it. */
     private static Path goldenSet() {
-        Path start = Path.of("").toAbsolutePath();
+        var start = Path.of("").toAbsolutePath();
         for (Path p = start; p != null; p = p.getParent()) {
-            Path candidate = p.resolve("docs/eval/questions.yaml");
+            var candidate = p.resolve("docs/eval/questions.yaml");
             if (Files.isRegularFile(candidate)) {
                 return candidate;
             }

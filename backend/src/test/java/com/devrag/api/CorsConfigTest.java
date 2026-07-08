@@ -49,9 +49,9 @@ class CorsConfigTest {
 
     @Test
     void preflight_forDelete_isAllowed() throws Exception {
-        // Admin conversation panel issues DELETE (ADR-016 D8.4); preflight must permit it.
+        // The sidebar deletes conversations via DELETE (ADR-016); preflight must permit it.
         mockMvc.perform(
-                        options("/api/admin/conversations/sess-1")
+                        options("/api/conversations/sess-1")
                                 .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
                                 .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE"))
                 .andExpect(status().isOk())

@@ -35,8 +35,7 @@ class ShakespeareMetricsTest {
             """;
 
     private FtlnIndex index() {
-        FtlnIndex.ParsedPlay pp =
-                FtlnIndex.parse(new ByteArrayInputStream(SAMPLE.getBytes(StandardCharsets.UTF_8)));
+        var pp = FtlnIndex.parse(new ByteArrayInputStream(SAMPLE.getBytes(StandardCharsets.UTF_8)));
         assertThat(pp.play()).isEqualTo("Hamlet");
         assertThat(pp.speeches()).containsEntry(1710, "To be, or not to be.");
         return FtlnIndex.of(pp.play(), pp.speeches());

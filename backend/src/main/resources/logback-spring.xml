@@ -17,8 +17,17 @@
          plus a rolling file so long runs (ingest, eval) outlive the terminal scrollback. The file
          path follows Spring Boot's logging.file.name (LOG_FILE) when set, else logs/devrag.log. -->
     <springProfile name="!cloud &amp; !mcp-stdio">
-        <property name="DEVRAG_PATTERN"
-                  value="%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [corr=%X{correlationId:-} sess=%X{session.id:-} stream=%X{streaming:-false} src=%X{routing.source:-} label=%X{routing.label:-} topK=%X{routing.topK:-} mh=%X{multihop.subQueryCount:-0}] - %msg%n"/>
+        <!-- Ingest (produce/consume) only populates correlationId; the session/streaming/routing
+             fields belong to the serving path and would log empty on this one. -->
+        <springProfile name="produce | consume">
+            <property name="DEVRAG_PATTERN"
+                      value="%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [corr=%X{correlationId:-}] - %msg%n"/>
+        </springProfile>
+        <!-- Serving path: the full request/routing context. -->
+        <springProfile name="!produce &amp; !consume">
+            <property name="DEVRAG_PATTERN"
+                      value="%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [corr=%X{correlationId:-} sess=%X{session.id:-} stream=%X{streaming:-false} src=%X{routing.source:-} label=%X{routing.label:-} topK=%X{routing.topK:-} mh=%X{multihop.subQueryCount:-0}] - %msg%n"/>
+        </springProfile>
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
                 <pattern>${DEVRAG_PATTERN}</pattern>

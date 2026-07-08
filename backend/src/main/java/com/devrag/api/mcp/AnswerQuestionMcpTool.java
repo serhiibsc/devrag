@@ -40,6 +40,9 @@ public class AnswerQuestionMcpTool {
     private static final String MD_CITATION_DOT = ". ";
     private static final String MD_URL_SEPARATOR = " — ";
 
+    /** Folger Through Line Number, surfaced for drama citations (null on Quarkus). */
+    private static final String MD_FTLN = " · FTLN ";
+
     /** Matches {@code @Max} on {@link com.devrag.common.QueryRequest#topK()}. */
     private static final int MAX_TOP_K = 50;
 
@@ -64,6 +67,8 @@ public class AnswerQuestionMcpTool {
         return McpCorrelation.withCorrelationId(
                 meta.meta(),
                 correlationId -> {
+                    // Per-request audit line at INFO so cloud logs show the query without DEBUG.
+                    log.info("answer_question query='{}' corpus={} topK={}", query, corpus, topK);
                     var response =
                             ragService.answer(query, normalizeTopK(topK), corpus, chatClient);
                     log.debug(
@@ -91,8 +96,10 @@ public class AnswerQuestionMcpTool {
 
             for (var c : citations) {
                 sb.append(c.id()).append(MD_CITATION_DOT).append(c.title());
-
-                if (c.url() != null && !c.url().isBlank()) {
+                if (c.ftln() != null) {
+                    sb.append(MD_FTLN).append(c.ftln());
+                }
+                if (!c.url().isBlank()) {
                     sb.append(MD_URL_SEPARATOR).append(c.url());
                 }
                 sb.append('\n');

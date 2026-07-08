@@ -4,7 +4,6 @@ import com.devrag.common.Mdc;
 import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.common.header.Header;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
@@ -26,7 +25,7 @@ public class MdcConsumerRecordInterceptor<K, V> implements RecordInterceptor<K, 
     @Override
     public @Nullable ConsumerRecord<K, V> intercept(
             ConsumerRecord<K, V> consumerRecord, Consumer<K, V> kafkaConsumer) {
-        Header header = consumerRecord.headers().lastHeader(Mdc.CORRELATION_ID);
+        var header = consumerRecord.headers().lastHeader(Mdc.CORRELATION_ID);
         if (header != null) {
             MDC.put(Mdc.CORRELATION_ID, new String(header.value(), StandardCharsets.UTF_8));
         }

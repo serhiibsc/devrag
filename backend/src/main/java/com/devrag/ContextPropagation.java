@@ -27,14 +27,20 @@ final class ContextPropagation {
     /** Enables automatic ThreadLocal propagation and registers every request-scoped MDC key. */
     static void enable() {
         Hooks.enableAutomaticContextPropagation();
-        ContextRegistry registry = ContextRegistry.getInstance();
-        // correlationId + session.id + streaming: ride the Reactor seam onto the SSE Flux /
-        // ai-advisor threads, not just the servlet thread that set them.
+        var registry = ContextRegistry.getInstance();
+        registerRequestKeys(registry);
+        registerRetrievalKeys(registry);
+    }
+
+    /** correlationId / session.id / streaming — set on the servlet thread, read on the SSE Flux. */
+    private static void registerRequestKeys(ContextRegistry registry) {
         registerMdcKey(registry, CORRELATION_ID);
         registerMdcKey(registry, SESSION_ID);
         registerMdcKey(registry, STREAMING);
-        // routing.* + multihop.*: so the log line emitted on the ai-advisor-N retrieval thread
-        // carries the routing decision and fan-out/fusion counts too.
+    }
+
+    /** routing.* / multihop.* — so the ai-advisor-N retrieval log line carries them too. */
+    private static void registerRetrievalKeys(ContextRegistry registry) {
         registerMdcKey(registry, RoutingKeys.CTX_TOP_K);
         registerMdcKey(registry, RoutingKeys.CTX_LABEL);
         registerMdcKey(registry, RoutingKeys.CTX_SOURCE);

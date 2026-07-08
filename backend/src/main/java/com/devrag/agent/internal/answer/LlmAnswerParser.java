@@ -45,11 +45,11 @@ public class LlmAnswerParser {
         String raw =
                 result == null ? "" : Objects.requireNonNullElse(result.getOutput().getText(), "");
 
-        ParsedAnswer parsed = tryConvert(raw);
+        var parsed = tryConvert(raw);
         if (parsed != null) {
             return parsed;
         }
-        ParsedAnswer recovered = tryConvert(extractJsonObject(raw));
+        var recovered = tryConvert(extractJsonObject(raw));
         if (recovered != null) {
             return recovered;
         }
@@ -62,7 +62,7 @@ public class LlmAnswerParser {
             return null;
         }
         try {
-            LlmRagAnswer answer = converter.convert(text);
+            var answer = converter.convert(text);
             return new ParsedAnswer(answer.answer(), answer.citedSourceIndices(), List.of());
         } catch (RuntimeException _) {
             return null;

@@ -48,7 +48,7 @@ class PublicApiRateLimitInterceptor implements HandlerInterceptor {
     public boolean preHandle(
             HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
-        String ip = clientIp(request);
+        var ip = clientIp(request);
         if (!registry.rateLimiter(ip).acquirePermission()) {
             log.debug("rate-limited ip={} uri={}", ip, request.getRequestURI());
             return reject(response, "Rate limit exceeded — slow down and try again shortly.", 60);
@@ -67,12 +67,12 @@ class PublicApiRateLimitInterceptor implements HandlerInterceptor {
      * First hop of {@code X-Forwarded-For} (the real client behind Cloud Run), else the socket IP.
      */
     private static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
+        var forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
             int comma = forwarded.indexOf(',');
             return (comma >= 0 ? forwarded.substring(0, comma) : forwarded).trim();
         }
-        String remote = request.getRemoteAddr();
+        var remote = request.getRemoteAddr();
         return remote == null ? "unknown" : remote;
     }
 

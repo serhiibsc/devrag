@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -62,19 +61,19 @@ final class TextFragment {
      * ADR-0009 D9.5); {@code null} when the overlap is below threshold.
      */
     static @Nullable Match match(String answer, String chunkText) {
-        List<String> answerWords = normalizedWords(stripMarkers(answer));
-        List<Token> chunkTokens = tokenize(chunkText);
+        var answerWords = normalizedWords(stripMarkers(answer));
+        var chunkTokens = tokenize(chunkText);
         if (answerWords.isEmpty() || chunkTokens.isEmpty()) {
             return null;
         }
 
-        Run run = longestCommonRun(answerWords, chunkTokens);
+        var run = longestCommonRun(answerWords, chunkTokens);
         if (run == null || run.length() < MIN_WORDS) {
             return null;
         }
 
         int chunkStart = run.startOffset(chunkTokens);
-        String phrase = chunkText.substring(chunkStart, run.endOffset(chunkTokens));
+        var phrase = chunkText.substring(chunkStart, run.endOffset(chunkTokens));
         if (phrase.strip().length() < MIN_CHARS) {
             return null;
         }
@@ -86,10 +85,10 @@ final class TextFragment {
         // URL).
         int headEnd = run.start + BOUND_WORDS - 1;
         int tailStart = run.end() - BOUND_WORDS + 1;
-        String head =
+        var head =
                 chunkText.substring(
                         chunkTokens.get(run.start).start(), chunkTokens.get(headEnd).end());
-        String tail =
+        var tail =
                 chunkText.substring(
                         chunkTokens.get(tailStart).start(), chunkTokens.get(run.end()).end());
         return new Match(":~:text=" + encode(head) + "," + encode(tail), chunkStart);
@@ -97,7 +96,7 @@ final class TextFragment {
 
     /** The directive alone (Quarkus path, which has no per-line index). */
     static @Nullable String directive(String answer, String chunkText) {
-        Match m = match(answer, chunkText);
+        var m = match(answer, chunkText);
         return m == null ? null : m.directive();
     }
 
@@ -151,9 +150,9 @@ final class TextFragment {
 
     private static List<Token> tokenize(String text) {
         var tokens = new ArrayList<Token>();
-        Matcher m = Pattern.compile("\\S+").matcher(text);
+        var m = Pattern.compile("\\S+").matcher(text);
         while (m.find()) {
-            String norm = norm(m.group());
+            var norm = norm(m.group());
             if (!norm.isEmpty()) {
                 tokens.add(new Token(m.start(), m.end(), norm));
             }
@@ -163,8 +162,8 @@ final class TextFragment {
 
     private static List<String> normalizedWords(String text) {
         var words = new ArrayList<String>();
-        for (String raw : text.split("\\s+")) {
-            String norm = norm(raw);
+        for (var raw : text.split("\\s+")) {
+            var norm = norm(raw);
             if (!norm.isEmpty()) {
                 words.add(norm);
             }
@@ -181,7 +180,7 @@ final class TextFragment {
      * hyphens) kept.
      */
     private static String norm(String token) {
-        String lower = token.toLowerCase(Locale.ROOT);
+        var lower = token.toLowerCase(Locale.ROOT);
         int s = 0;
         int e = lower.length();
         while (s < e && !Character.isLetterOrDigit(lower.charAt(s))) {

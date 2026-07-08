@@ -65,8 +65,8 @@ class CitationHydratorTest {
 
     @Test
     void bothIndicesOutOfRange_droppedWithTwoWarns() {
-        Logger logger = (Logger) LoggerFactory.getLogger(CitationHydrator.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        var logger = (Logger) LoggerFactory.getLogger(CitationHydrator.class);
+        var appender = new ListAppender<ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
         try {
@@ -107,7 +107,7 @@ class CitationHydratorTest {
 
     @Test
     void snippet_truncatesAt200Chars() {
-        String longText = "A".repeat(300);
+        var longText = "A".repeat(300);
         var docs =
                 List.of(
                         Document.builder()
@@ -136,7 +136,7 @@ class CitationHydratorTest {
                                         "https://github.com/quarkusio/quarkus/blob/3.36.0/cors.adoc"))
                         .score(0.9)
                         .build();
-        String answer = "The CORS filter rejects requests from untrusted origins [1].";
+        var answer = "The CORS filter rejects requests from untrusted origins [1].";
 
         var citations = hydrator.hydrate(List.of(1), List.of(doc), answer);
 
@@ -147,7 +147,7 @@ class CitationHydratorTest {
     }
 
     @Test
-    void textFragmentJoinsExistingAnchor_withoutDoubleHash() {
+    void textFragmentReplacesExistingAnchor_singleScrollTarget() {
         var doc =
                 Document.builder()
                         .id("id-0")
@@ -158,13 +158,16 @@ class CitationHydratorTest {
                                         "https://www.folger.edu/explore/othello/read/1/3/#line-1.3.56"))
                         .score(0.9)
                         .build();
-        String answer = "Othello is a Moorish general in the service of the Venetian state.";
+        var answer = "Othello is a Moorish general in the service of the Venetian state.";
 
         var citations = hydrator.hydrate(List.of(1), List.of(doc), answer);
 
-        // Existing element anchor is preserved; the directive rides after it via ':~:' — one '#'.
-        String url = citations.get(0).url();
-        assertThat(url).contains("#line-1.3.56:~:text=");
+        // The stored element anchor is DROPPED when a fragment exists — anchor + fragment are two
+        // competing scroll targets and make the page hop. One '#', fragment only.
+        var url = citations.get(0).url();
+        assertThat(url)
+                .startsWith("https://www.folger.edu/explore/othello/read/1/3/#:~:text=")
+                .doesNotContain("#line-1.3.56");
         assertThat(url.chars().filter(c -> c == '#').count()).isEqualTo(1);
     }
 
@@ -207,11 +210,12 @@ class CitationHydratorTest {
                                         0))
                         .score(0.9)
                         .build();
-        String answer = "He sees a dagger of the mind, a false creation [1].";
+        var answer = "He sees a dagger of the mind, a false creation [1].";
 
         var c = hydrator.hydrate(List.of(1), List.of(doc), answer).get(0);
 
-        // "Exact match": native anchor to the QUOTED line (2.1.50), resolved via line_index — NOT the
+        // "Exact match": native anchor to the QUOTED line (2.1.50), resolved via line_index — NOT
+        // the
         // speech head (2.1.42).
         assertThat(c.url())
                 .isEqualTo("https://www.folger.edu/explore/macbeth/read/2/1/#line-2.1.50");
@@ -223,7 +227,8 @@ class CitationHydratorTest {
 
     @Test
     void drama_overlapButNoLineIndex_fallsBackToSpeechAnchor() {
-        // A quote overlap exists, but the chunk carries no line_index (older data / a later chunk) →
+        // A quote overlap exists, but the chunk carries no line_index (older data / a later chunk)
+        // →
         // the single speech-head anchor, no exact-line link.
         var doc =
                 Document.builder()
@@ -237,7 +242,7 @@ class CitationHydratorTest {
                                         594))
                         .score(0.9)
                         .build();
-        String answer = "It is a dagger of the mind, a false creation [1].";
+        var answer = "It is a dagger of the mind, a false creation [1].";
 
         var c = hydrator.hydrate(List.of(1), List.of(doc), answer).get(0);
 
@@ -290,5 +295,61 @@ class CitationHydratorTest {
         var c = hydrator.hydrate(List.of(1), List.of(doc), "unrelated prose").get(0);
 
         assertThat(c.title()).isEqualTo("Hamlet — Polonius (Act 1, Scene 3)");
+    }
+
+    @Test
+    void quarkus_multiLineCodeOverlap_keepsSectionAnchor_noFragment() {
+        // A multi-line code overlap (the rendered chunk keeps its <pre> newlines): the fragment's
+        // cross-line terms hop on GitHub's blob, so it's dropped and the #section anchor survives.
+        var doc =
+                Document.builder()
+                        .id("id-0")
+                        .text(
+                                "Configure CORS\n"
+                                        + "package org.acme.http.security;\n\n"
+                                        + "import io.quarkus.vertx.http.security.HttpSecurity;\n"
+                                        + "import jakarta.enterprise.event.Observes;")
+                        .metadata(
+                                Map.of(
+                                        "source",
+                                        "https://github.com/quarkusio/quarkus/blob/3.36.0/security-cors.adoc#configure-cors"))
+                        .score(0.9)
+                        .build();
+        var answer =
+                "Add import io.quarkus.vertx.http.security.HttpSecurity;"
+                        + " import jakarta.enterprise.event.Observes; to the top [1].";
+
+        var url = hydrator.hydrate(List.of(1), List.of(doc), answer).get(0).url();
+
+        assertThat(url)
+                .isEqualTo(
+                        "https://github.com/quarkusio/quarkus/blob/3.36.0/security-cors.adoc#configure-cors")
+                .doesNotContain(":~:text=");
+    }
+
+    @Test
+    void quarkus_singleLineCodeOverlap_getsFragment() {
+        // A single code line has no cross-line term to hop on, so the fragment is kept — code can
+        // still win a clean scroll.
+        var doc =
+                Document.builder()
+                        .id("id-0")
+                        .text(
+                                "Configure CORS\n"
+                                        + "httpSecurity.cors(\"https://example.com\"); // allow the example origin only")
+                        .metadata(
+                                Map.of(
+                                        "source",
+                                        "https://github.com/quarkusio/quarkus/blob/3.36.0/security-cors.adoc#configure-cors"))
+                        .score(0.9)
+                        .build();
+        var answer = "Set it so it will allow the example origin only [1].";
+
+        var url = hydrator.hydrate(List.of(1), List.of(doc), answer).get(0).url();
+
+        assertThat(url)
+                .startsWith(
+                        "https://github.com/quarkusio/quarkus/blob/3.36.0/security-cors.adoc#:~:text=")
+                .contains("allow%20the%20example%20origin%20only");
     }
 }

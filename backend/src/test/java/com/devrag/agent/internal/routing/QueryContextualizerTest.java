@@ -56,7 +56,7 @@ class QueryContextualizerTest {
 
     @Test
     void noConversationId_returnsRaw_withoutTouchingMemoryOrLlm() {
-        String result = contextualizer(true).contextualize("how do I disable them?", null);
+        var result = contextualizer(true).contextualize("how do I disable them?", null);
 
         assertThat(result).isEqualTo("how do I disable them?");
         verifyNoInteractions(chatMemory, classifierClient);
@@ -64,7 +64,7 @@ class QueryContextualizerTest {
 
     @Test
     void disabled_returnsRaw() {
-        String result = contextualizer(false).contextualize("how do I disable them?", CONV);
+        var result = contextualizer(false).contextualize("how do I disable them?", CONV);
 
         assertThat(result).isEqualTo("how do I disable them?");
         verifyNoInteractions(chatMemory, classifierClient);
@@ -74,7 +74,7 @@ class QueryContextualizerTest {
     void firstTurn_emptyHistory_returnsRaw_withoutCallingLlm() {
         when(chatMemory.get(CONV)).thenReturn(List.of());
 
-        String result = contextualizer(true).contextualize("What are Dev Services?", CONV);
+        var result = contextualizer(true).contextualize("What are Dev Services?", CONV);
 
         assertThat(result).isEqualTo("What are Dev Services?");
         verify(classifierClient, never()).prompt();
@@ -85,7 +85,7 @@ class QueryContextualizerTest {
         when(chatMemory.get(CONV)).thenReturn(HISTORY);
         stubLlm("{\"standaloneQuery\":\"How do I disable Quarkus Dev Services?\"}");
 
-        String result = contextualizer(true).contextualize("how do I disable them?", CONV);
+        var result = contextualizer(true).contextualize("how do I disable them?", CONV);
 
         assertThat(result).isEqualTo("How do I disable Quarkus Dev Services?");
     }
@@ -95,7 +95,7 @@ class QueryContextualizerTest {
         when(chatMemory.get(CONV)).thenReturn(HISTORY);
         stubLlm("Sure! You disable them with quarkus.devservices.enabled=false.");
 
-        String result = contextualizer(true).contextualize("how do I disable them?", CONV);
+        var result = contextualizer(true).contextualize("how do I disable them?", CONV);
 
         assertThat(result).isEqualTo("how do I disable them?");
     }
@@ -105,7 +105,7 @@ class QueryContextualizerTest {
         when(chatMemory.get(CONV)).thenReturn(HISTORY);
         when(classifierClient.prompt()).thenThrow(new RuntimeException("haiku down"));
 
-        String result = contextualizer(true).contextualize("how do I disable them?", CONV);
+        var result = contextualizer(true).contextualize("how do I disable them?", CONV);
 
         assertThat(result).isEqualTo("how do I disable them?");
     }

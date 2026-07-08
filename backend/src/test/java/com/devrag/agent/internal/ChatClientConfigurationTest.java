@@ -22,8 +22,8 @@ class ChatClientConfigurationTest {
 
     @Test
     void mcpStatelessBean_classifierBean_andDefaultBuilder_allResolve() {
-        ChatClient client = mock(ChatClient.class);
-        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        var client = mock(ChatClient.class);
+        var builder = mock(ChatClient.Builder.class);
         // All beans terminate in .build(); the classifier path also goes through
         // .defaultOptions(...)
         // — stub the fluent returns so the chains hold. No advisor is baked into any client bean

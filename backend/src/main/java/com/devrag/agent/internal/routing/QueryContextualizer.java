@@ -1,7 +1,6 @@
 package com.devrag.agent.internal.routing;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import com.devrag.agent.internal.Prompts;
 import java.util.List;
 import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
@@ -57,7 +56,7 @@ public class QueryContextualizer {
             @Value("${app.rag.contextualize.enabled:true}") boolean enabled) {
         this.classifierClient = classifierClient;
         this.chatMemory = chatMemory;
-        this.systemPrompt = load(promptResource).replace("{format}", CONVERTER.getFormat());
+        this.systemPrompt = Prompts.render(promptResource, CONVERTER);
         this.enabled = enabled;
     }
 
@@ -70,12 +69,12 @@ public class QueryContextualizer {
             return rawQuery;
         }
         try {
-            List<Message> history = chatMemory.get(conversationId);
+            var history = chatMemory.get(conversationId);
             if (history.isEmpty()) {
                 return rawQuery; // first turn — nothing to resolve
             }
             String userMessage = renderHistory(history) + "\n\nLatest user message: " + rawQuery;
-            String raw =
+            var raw =
                     Objects.requireNonNullElse(
                             classifierClient
                                     .prompt()
@@ -84,12 +83,12 @@ public class QueryContextualizer {
                                     .call()
                                     .content(),
                             "");
-            StandaloneQuery parsed = CONVERTER.convert(raw);
+            var parsed = CONVERTER.convert(raw);
             String standalone = parsed == null ? null : parsed.standaloneQuery();
             if (standalone == null || standalone.isBlank()) {
                 return rawQuery;
             }
-            String result = standalone.strip();
+            var result = standalone.strip();
             log.debug("query-contextualized raw='{}' standalone='{}'", rawQuery, result);
             return result;
         } catch (RuntimeException e) {
@@ -102,23 +101,15 @@ public class QueryContextualizer {
 
     private static String renderHistory(List<Message> history) {
         int from = Math.max(0, history.size() - MAX_HISTORY_MESSAGES);
-        StringBuilder sb = new StringBuilder("Conversation so far:");
-        for (Message message : history.subList(from, history.size())) {
-            String role = message.getMessageType().getValue();
-            String text = Objects.requireNonNullElse(message.getText(), "").strip();
+        var sb = new StringBuilder("Conversation so far:");
+        for (var message : history.subList(from, history.size())) {
+            var role = message.getMessageType().getValue();
+            var text = Objects.requireNonNullElse(message.getText(), "").strip();
             if (text.length() > MAX_MESSAGE_CHARS) {
                 text = text.substring(0, MAX_MESSAGE_CHARS) + "…";
             }
             sb.append("\n[").append(role).append("] ").append(text);
         }
         return sb.toString();
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
     }
 }

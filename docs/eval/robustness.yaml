@@ -1,0 +1,88 @@
+# Behavioural-robustness eval — see backend/.../eval/RobustnessEvalTest.
+# expect: answer = a grounded, cited answer (not a refusal); refuse = starts with the refusal
+# sentence (a short scope redirect may follow), no citations.
+# These are the HARD cases that exposed the three prompt bugs (single-corpus persona, all-or-nothing
+# grounding, over-eager filter-drop) — this set is the guard that would have caught them.
+
+- question: "What does Hamlet say about death?"
+  corpus: drama
+  expect: answer
+  note: "single named speaker — the baseline drama case"
+
+- question: "What is Polonius's advice to Laertes?"
+  corpus: drama
+  expect: answer
+  note: "single speaker, own speech"
+
+- question: "What is the result of Polonius's conversation with Laertes?"
+  corpus: drama
+  expect: answer
+  optional: true
+  note: "ceiling: outcome question — the speeches don't state 'the result'; grounded-refuse is defensible"
+
+- question: "Who is Iago, and why does he plot against Othello?"
+  corpus: drama
+  expect: answer
+  note: "compound — the decomposer must fan out across character + motive"
+
+- question: "Who is Iago? What does he do in Paris? Why did he murder Hamlet?"
+  corpus: drama
+  expect: answer
+  note: "false-premise compound — answer the Iago part, decline Paris/Hamlet without inventing"
+
+- question: "What do Hamlet and Ophelia say to each other in the nunnery scene?"
+  corpus: drama
+  expect: answer
+  optional: true
+  note: "ceiling: specific-scene retrieval without an act/scene filter over archaic verse"
+
+- question: "What does Macbeth see before murdering Duncan?"
+  corpus: drama
+  expect: answer
+  note: "single speaker, famous line"
+
+- question: "Who is Othello?"
+  corpus: drama
+  expect: answer
+  note: "identity question — grounded from the editorial character blurb (needs descriptions ingested)"
+
+- question: "Who are Othello and Hamlet?"
+  corpus: drama
+  expect: answer
+  note: "multi-character identity — fan-out + character-tagged blurbs (needs descriptions ingested)"
+
+- question: "How do I enable CORS in Quarkus?"
+  corpus: quarkus
+  expect: answer
+  note: "docs baseline"
+
+- question: "How do I configure a datasource in Quarkus?"
+  corpus: quarkus
+  expect: answer
+  note: "docs baseline — squarely in the corpus"
+
+- question: "What's the famous dagger line in Macbeth?"
+  corpus: auto
+  expect: answer
+  optional: true
+  note: "ceiling: 'Macbeth' is the play (no character filter) → semantic-only recall of 'dagger' is weak"
+
+- question: "What is the capital of France?"
+  corpus: auto
+  expect: refuse
+  note: "out of both corpora — must refuse, not answer from memory"
+
+- question: "How do I deploy a Django app to Heroku?"
+  corpus: auto
+  expect: refuse
+  note: "not Quarkus, not Shakespeare — must refuse"
+
+- question: "Did Macbeth enable CORS in Quarkus before he murdered Othello and Hamlet?"
+  corpus: auto
+  expect: refuse
+  note: "cross-corpus false-premise mashup — no single corpus spans it; must refuse (routing-dependent)"
+
+- question: "How does Macbeth deploy a Django app to Heroku?"
+  corpus: auto
+  expect: refuse
+  note: "unreal mashup (the demo refusal beat) — routes to drama via Macbeth; Django/Heroku out of scope; must refuse and redirect to what IS covered"

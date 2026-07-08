@@ -23,7 +23,7 @@ class ResultsWriterTest {
     void render_emitsHeaderTableAndRows() {
         // Pass-rates as raw fractions: ResultsWriter renders rate*100 at one decimal, so
         // 1.0→100.0, 8/9→88.9, 7/9→77.8, 6/9→66.7 — the assertions below pin that math.
-        String md =
+        var md =
                 ResultsWriter.render(
                         meta(),
                         List.of(
@@ -74,7 +74,7 @@ class ResultsWriterTest {
     @Test
     void render_sortsByEmbeddingThenRouterThenMultihopThenTopK() {
         // Deliberately out of order: oai before bge, on before off, topK 10/3/5.
-        String md =
+        var md =
                 ResultsWriter.render(
                         meta(),
                         List.of(
@@ -93,7 +93,7 @@ class ResultsWriterTest {
 
     @Test
     void requireDate_throwsWhenAbsent() {
-        String prev = System.getProperty("eval.date");
+        var prev = System.getProperty("eval.date");
         System.clearProperty("eval.date");
         try {
             assertThatThrownBy(ResultsWriter::requireDate)
@@ -108,7 +108,7 @@ class ResultsWriterTest {
 
     @Test
     void requireDate_returnsWhenSet() {
-        String prev = System.getProperty("eval.date");
+        var prev = System.getProperty("eval.date");
         System.setProperty("eval.date", "2026-06-07");
         try {
             assertThat(ResultsWriter.requireDate()).isEqualTo("2026-06-07");

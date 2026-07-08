@@ -2,6 +2,7 @@ package com.devrag.retrieval.internal;
 
 import com.devrag.common.CollectionNaming;
 import com.devrag.common.CorpusIds;
+import com.devrag.common.sparse.HybridSchema;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.grpc.Collections.PayloadSchemaType;
 import java.util.List;
@@ -58,8 +59,8 @@ class CorpusVectorStores {
     }
 
     private VectorStore build(String corpusId) {
-        QdrantClient client = qdrantClient.getIfAvailable();
-        EmbeddingModel model = embeddingModel.getIfAvailable();
+        var client = qdrantClient.getIfAvailable();
+        var model = embeddingModel.getIfAvailable();
         if (client == null || model == null) {
             throw new IllegalStateException(
                     "Per-corpus VectorStore for '"
@@ -68,7 +69,7 @@ class CorpusVectorStores {
                             + " context.");
         }
         int dim = model.dimensions();
-        String collection = CollectionNaming.of(corpusId, dim);
+        var collection = CollectionNaming.of(corpusId, dim);
         var store =
                 QdrantVectorStore.builder(client, model)
                         .collectionName(collection)
@@ -94,9 +95,8 @@ class CorpusVectorStores {
         return store;
     }
 
-    /** The {@code FilterSpec} axes — the metadata fields the retriever may filter on. */
-    private static final List<String> FILTER_FIELDS =
-            List.of("character", "act", "scene", "sensitivity");
+    /** The {@code FilterSpec} axes — canonical list shared with the hybrid schema bootstrap. */
+    private static final List<String> FILTER_FIELDS = HybridSchema.FILTER_FIELDS;
 
     /**
      * Create a keyword payload index for each {@code FilterSpec} field. {@code initializeSchema}
@@ -107,7 +107,7 @@ class CorpusVectorStores {
      * unfiltered query still works, and a genuinely missing index re-surfaces on the filtered call.
      */
     private void ensureFilterIndexes(QdrantClient client, String collection) {
-        for (String field : FILTER_FIELDS) {
+        for (var field : FILTER_FIELDS) {
             try {
                 client.createPayloadIndexAsync(
                                 collection,

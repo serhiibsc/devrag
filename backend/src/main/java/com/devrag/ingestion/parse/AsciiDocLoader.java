@@ -52,7 +52,7 @@ public class AsciiDocLoader {
 
         List<DocSection> sections = List.of();
         try {
-            Document ast = asciidoctor.loadFile(file.toFile(), opts);
+            var ast = asciidoctor.loadFile(file.toFile(), opts);
             if (ast == null) {
                 throw new IOException("asciidoctorj returned null AST for " + filename);
             }
@@ -122,10 +122,10 @@ public class AsciiDocLoader {
         }
         var sections = new ArrayList<DocSection>();
         var preamble = new StringBuilder();
-        for (StructuralNode node : ast.getBlocks()) {
+        for (var node : ast.getBlocks()) {
             if (node instanceof Section section) {
-                String heading = strip(section.getTitle());
-                String body = strip(render(section));
+                var heading = strip(section.getTitle());
+                var body = strip(render(section));
                 String text = body.isEmpty() ? heading : (heading + "\n" + body).strip();
                 sections.add(new DocSection(GithubAnchor.slug(heading), text));
             } else {
@@ -134,7 +134,7 @@ public class AsciiDocLoader {
                 preamble.append(render(node)).append('\n');
             }
         }
-        String pre = strip(preamble.toString());
+        var pre = strip(preamble.toString());
         if (!pre.isEmpty()) {
             sections.add(0, new DocSection("", pre));
         }
@@ -145,7 +145,7 @@ public class AsciiDocLoader {
      * Renders a SECTION or preamble container to HTML — never a bare list/leaf block (see above).
      */
     private static String render(StructuralNode container) {
-        Object content = container.getContent();
+        var content = container.getContent();
         return content == null ? "" : content.toString();
     }
 

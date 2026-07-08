@@ -1,8 +1,7 @@
 package com.devrag.agent.internal.routing;
 
 import com.devrag.agent.internal.MultihopProperties;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import com.devrag.agent.internal.Prompts;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -35,17 +34,14 @@ class QueryDecomposer {
             @Value("classpath:prompts/decompose.md") Resource promptResource,
             MultihopProperties props) {
         this.classifierClient = classifierClient;
-        // Render the static part of the prompt once, substituting the structured-output schema.
-        // String.replace (not PromptTemplate) for the same reason as QueryClassifier: the schema
-        // contains literal `{` / `}` characters that PromptTemplate would misparse.
-        this.systemPrompt = load(promptResource).replace("{format}", CONVERTER.getFormat());
+        this.systemPrompt = Prompts.render(promptResource, CONVERTER);
         this.maxSubQueries = props.maxSubQueries();
     }
 
     Decomposition decompose(String query) {
         Decomposition decomposition;
         try {
-            String raw =
+            var raw =
                     java.util.Objects.requireNonNullElse(
                             classifierClient
                                     .prompt()
@@ -61,7 +57,7 @@ class QueryDecomposer {
             return new Decomposition(List.of(query), FAIL_SAFE_RATIONALE);
         }
 
-        List<String> subQueries = decomposition.subQueries();
+        var subQueries = decomposition.subQueries();
         if (subQueries.isEmpty()) {
             // Degenerate LLM output (empty list). Treat like a fail-safe single-query request.
             log.warn("decompose-empty query='{}'; falling back to single-query", query);
@@ -79,20 +75,11 @@ class QueryDecomposer {
             return new Decomposition(
                     subQueries.stream().limit(maxSubQueries).toList(), decomposition.rationale());
         }
-
         log.debug(
                 "decompose query='{}' subQueries={} rationale='{}'",
                 query,
                 subQueries.size(),
                 decomposition.rationale());
         return decomposition;
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
-        }
     }
 }

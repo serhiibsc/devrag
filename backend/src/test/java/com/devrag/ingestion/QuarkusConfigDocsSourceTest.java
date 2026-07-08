@@ -19,16 +19,19 @@ class QuarkusConfigDocsSourceTest {
 
     @Test
     void loadsConfigSections_asPerPropertyDocSections(@TempDir Path dir) throws IOException {
-        Path jsonl = dir.resolve("config-reference.jsonl");
+        var jsonl = dir.resolve("config-reference.jsonl");
         Files.writeString(
                 jsonl,
                 "{\"section\":\"quarkus-vertx-http\",\"title\":\"vertx http\","
                         + "\"url\":\"https://quarkus.io/guides/all-config\",\"properties\":["
-                        + "{\"anchor\":\"quarkus-vertx-http_quarkus-http-port\",\"text\":\"quarkus.http.port The HTTP port int 8080\"},"
-                        + "{\"anchor\":\"quarkus-vertx-http_quarkus-http-host\",\"text\":\"quarkus.http.host The HTTP host string 0.0.0.0\"}]}\n"
+                        + "{\"anchor\":\"quarkus-vertx-http_quarkus-http-port\","
+                        + "\"text\":\"quarkus.http.port The HTTP port int 8080\"},"
+                        + "{\"anchor\":\"quarkus-vertx-http_quarkus-http-host\","
+                        + "\"text\":\"quarkus.http.host The HTTP host string 0.0.0.0\"}]}\n"
                         + "{\"section\":\"quarkus-datasource\",\"title\":\"datasource\","
                         + "\"url\":\"https://quarkus.io/guides/all-config\",\"properties\":["
-                        + "{\"anchor\":\"quarkus-datasource_quarkus-datasource-jdbc-url\",\"text\":\"quarkus.datasource.jdbc.url the JDBC url\"}]}\n",
+                        + "{\"anchor\":\"quarkus-datasource_quarkus-datasource-jdbc-url\","
+                        + "\"text\":\"quarkus.datasource.jdbc.url the JDBC url\"}]}\n",
                 StandardCharsets.UTF_8);
 
         var docs = new QuarkusConfigDocsSource(jsonl, PROPS, json).load();

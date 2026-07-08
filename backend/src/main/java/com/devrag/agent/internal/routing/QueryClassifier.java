@@ -1,8 +1,7 @@
 package com.devrag.agent.internal.routing;
 
+import com.devrag.agent.internal.Prompts;
 import com.devrag.agent.internal.routing.RoutingDecision.Label;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -32,14 +31,11 @@ class QueryClassifier {
             @Qualifier("classifier") ChatClient classifierClient,
             @Value("classpath:prompts/router-classifier.md") Resource promptResource) {
         this.classifierClient = classifierClient;
-        // Render the static part of the prompt once, substituting the structured-output schema.
-        // String.replace (not PromptTemplate) for the same reason as RagService: the schema
-        // contains literal `{` / `}` characters that PromptTemplate would misparse.
-        this.systemPrompt = load(promptResource).replace("{format}", CONVERTER.getFormat());
+        this.systemPrompt = Prompts.render(promptResource, CONVERTER);
     }
 
     RoutingDecision classify(String query) {
-        String raw =
+        var raw =
                 java.util.Objects.requireNonNullElse(
                         classifierClient.prompt().system(systemPrompt).user(query).call().content(),
                         "");
@@ -53,14 +49,6 @@ class QueryClassifier {
                     raw,
                     e.getMessage());
             return new RoutingDecision(Label.SPECIFIC, 0.0, PARSE_FAILED_RATIONALE);
-        }
-    }
-
-    private static String load(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot load " + resource.getFilename(), e);
         }
     }
 }

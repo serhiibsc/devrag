@@ -1,12 +1,8 @@
-# .gcloudignore — controls what `gcloud builds submit` uploads to Cloud Build. It applies to BOTH
-# builds run from the repo root:
-#   • backend image — deploy/cloudbuild.yaml, context = repo root, COPYs the prebuilt bootJar from
-#     backend/build/libs (run `./gradlew :backend:bootJar` first);
-#   • UI image       — deploy/cloudbuild-ui.yaml, context = frontend/.
-# With no .gcloudignore, gcloud falls back to .gitignore, which drops backend/build (and *.jar) and
-# breaks the backend build. So mirror the heavy/secret excludes here, then re-include ONLY the
-# backend bootJar. Frontend source is committed (not gitignored), so it uploads for the UI build;
-# frontend/node_modules + frontend/dist stay excluded (the UI Dockerfile runs `npm ci` + builds).
+# .gcloudignore for `gcloud builds submit`, that affects both builds:
+# backend (repo-root context, needs prebuilt backend/build/libs bootJar) AND ui (frontend/);
+# default .gitignore would drop build/*.jar and break backend, so exclude heavy/secret files,
+# but re-include only the bootJar; frontend sources upload, node_modules/dist stay excluded
+
 .git/
 .gradle/
 **/.gradle/
@@ -27,8 +23,8 @@ logs/
 !.env.example
 *.jar
 
-# …but KEEP the prebuilt backend bootJar the backend Dockerfile COPYs (build/ + *.jar excluded it;
-# un-ignore the path one level at a time — gitignore can't re-include under a still-excluded dir).
+# Keep prebuilt backend bootJar for Docker COPY: although build/ and *.jar are excluded,
+# re-include it stepwise since gitignore can't un-ignore within an excluded dir.
 !backend/build/
 backend/build/*
 !backend/build/libs/

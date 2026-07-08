@@ -106,8 +106,8 @@ class DefaultConversationService implements ConversationService {
         if (browserId.isBlank() || !store.owns(browserId, conversationId)) {
             return null;
         }
-        List<Message> mem = chatMemory.findByConversationId(conversationId);
-        List<List<Citation>> turnCitations = citationsCache.get(conversationId, store::citations);
+        var mem = chatMemory.findByConversationId(conversationId);
+        var turnCitations = citationsCache.get(conversationId, store::citations);
 
         // Back-alignment: windowing drops oldest turns, so the k-th assistant message *from the
         // end*
@@ -116,11 +116,11 @@ class DefaultConversationService implements ConversationService {
         long assistantShown = mem.stream().filter(DefaultConversationService::isAssistant).count();
         int offset = turnCitations.size() - (int) assistantShown;
 
-        List<ConversationMessage> out = new ArrayList<>(mem.size());
+        var out = new ArrayList<ConversationMessage>(mem.size());
         int seenAssistant = 0;
-        for (Message m : mem) {
-            String role = m.getMessageType().getValue();
-            String text = Objects.requireNonNullElse(m.getText(), "");
+        for (var m : mem) {
+            var role = m.getMessageType().getValue();
+            var text = Objects.requireNonNullElse(m.getText(), "");
             if (isAssistant(m)) {
                 int idx = offset + seenAssistant;
                 List<Citation> cits =

@@ -25,12 +25,10 @@ commons-collections4  = "4.5.0"
 jsoup                 = "1.22.1"
 resilience4j          = "2.4.0"
 
-# null-safety enforcement (NullAway via Error Prone) — JDK 25. Keep as a MATCHED PAIR: NullAway
-# tracks Error Prone's internal API, so bump both together. The old 2.42.0 / 0.12.6 pin worked
-# around NullAway 0.12.7 referencing com.google.errorprone.predicates.type.DescendantOf, which
-# Error Prone 2.50.0 removed (NoClassDefFoundError). Resolved on the 0.13.x line: NullAway 0.13.7 +
-# Error Prone 2.50.0 are jointly compatible — compiles clean and a deliberate-violation probe
-# confirmed NullAway still enforces (bumped 2026-06-30; ISSUES item 10).
+# Null-safety (NullAway + Error Prone) — JDK 25.
+# Keep versions paired (NullAway uses EP internals).
+# Old pin (EP 2.42.0 / NA 0.12.6) avoided NA 0.12.7 using a class removed in EP 2.50.0 → NoClassDefFoundError.
+# Fixed in NA 0.13.x: NA 0.13.7 + EP 2.50.0 work; compile OK and enforcement verified (2026-06-30, ISSUES #10).
 errorprone            = "2.50.0"
 nullaway              = "0.13.7"
 errorprone-plugin     = "4.1.0"
