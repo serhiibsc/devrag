@@ -1,17 +1,15 @@
 package com.devrag.eval;
 
 /**
- * Per-cell aggregate for the results table (ADR-018). Retrieval metrics ({@code meanRecallAtK},
- * {@code mrr}) are over the full golden set; the three answer-quality pass-rates ({@code
- * faithfulnessRate}, {@code relevanceRate}, {@code correctnessRate}) and latency/token/cost are
- * over the answer subset (Decision C). {@code kLabel} is the retrieval depth actually used — {@code
- * "3"/"5"/"10"} for router-off, {@code "auto"} (router-resolved) or {@code "per-sub"} (multi-hop)
- * otherwise — so the reader can see that Recall@3 and Recall@10 are not apples-to-apples.
+ * Per-cell aggregate for the results table. Retrieval metrics ({@code meanRecallAtK}, {@code mrr})
+ * are over the full golden set; the three answer-quality pass-rates and latency/token/cost are over
+ * the answer subset. {@code kLabel} is the retrieval depth used ({@code "3"/"5"/"10"}, {@code
+ * "auto"}, or {@code "per-sub"}), so the reader sees that Recall@3 and Recall@10 aren't
+ * apples-to-apples.
  *
- * <p>The pass-rates are fractions in {@code [0, 1]} (share of subset answers the judge passed),
- * rendered as percentages by {@link ResultsWriter}: faithfulness (answer supported by the retrieved
- * context), relevance (answer in line with that context), correctness (answer agrees with the
- * curated reference) — Day-10, all Haiku-checked.
+ * <p>Pass-rates are fractions in {@code [0, 1]} rendered as percentages by {@link ResultsWriter}:
+ * faithfulness (answer supported by context), relevance (in line with it), correctness (agrees with
+ * the reference) — all Haiku-checked.
  */
 public record CellResult(
         String embedding,

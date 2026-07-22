@@ -3,6 +3,7 @@ package com.devrag.agent.internal.answer;
 import com.devrag.agent.ConversationService;
 import com.devrag.agent.internal.Prompts;
 import com.devrag.agent.internal.citation.CitationHydrator;
+import com.devrag.common.CorpusIds;
 import com.devrag.common.QueryRequest;
 import java.util.Arrays;
 import java.util.List;
@@ -13,9 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientResponse;
-import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.codec.ServerSentEvent;
@@ -79,6 +78,10 @@ public class SseAnswerStreamer {
         var filter = new CitedLineFilter();
         var documents = new AtomicReference<List<Document>>(List.of());
         var built = promptBuilder.build(request, client, streamingSystemPrompt);
+        // The "Sources" chip is auto-mode only, and is derived at the end from the retrieved
+        // documents' corpus stamp (which rides the finish-reason response, like the documents
+        // themselves) — the advisor context does NOT reliably propagate onto streamed responses.
+        boolean auto = CorpusIds.AUTO.equalsIgnoreCase(request.corpus());
 
         return interpretationChips(built)
                 .concatWith(proseTokenEvents(built, filter, documents))
@@ -86,7 +89,10 @@ public class SseAnswerStreamer {
                         Flux.defer(
                                 () ->
                                         heldBackTailThenCitations(
-                                                filter, documents.get(), request.sessionId())))
+                                                filter,
+                                                documents.get(),
+                                                auto,
+                                                request.sessionId())))
                 .onErrorResume(this::errorEvent);
     }
 
@@ -124,20 +130,30 @@ public class SseAnswerStreamer {
 
     /**
      * When no {@code CITED:} line ever arrived, the held-back tail is real prose — flush it as a
-     * final {@code token} event, then emit the terminal {@code citations} event.
+     * final {@code token} event. Then emit the "Sources" {@code corpus} event (auto mode only) and
+     * the terminal {@code citations} event — {@code citations} stays last so replay/ordering hold.
      */
     private Flux<ServerSentEvent<String>> heldBackTailThenCitations(
-            CitedLineFilter filter, List<Document> documents, @Nullable String sessionId) {
+            CitedLineFilter filter,
+            List<Document> documents,
+            boolean auto,
+            @Nullable String sessionId) {
         var flushed = filter.flush();
         Flux<ServerSentEvent<String>> pre =
                 flushed.isEmpty() ? Flux.empty() : Flux.just(sse("token", flushed));
-        return pre.concatWith(citationEvents(filter.fullText(), documents, sessionId));
+        var usedCorpora = auto ? ResponseDocuments.distinctCorpora(documents) : List.<String>of();
+        Flux<ServerSentEvent<String>> corpus =
+                usedCorpora.isEmpty()
+                        ? Flux.empty()
+                        : Flux.just(sse("corpus", toJson(usedCorpora)));
+        return pre.concatWith(corpus)
+                .concatWith(citationEvents(filter.fullText(), documents, sessionId));
     }
 
     /** Captures the retrieved documents off the finish-reason response (RAA writes them there). */
     private static void captureDocuments(
             ChatClientResponse response, AtomicReference<List<Document>> sink) {
-        var docs = extractDocuments(response.chatResponse());
+        var docs = ResponseDocuments.of(response.chatResponse());
         if (!docs.isEmpty()) {
             sink.set(docs);
         }
@@ -152,19 +168,6 @@ public class SseAnswerStreamer {
         }
         var text = result.getOutput().getText();
         return text == null ? "" : text;
-    }
-
-    private static List<Document> extractDocuments(
-            @org.jspecify.annotations.Nullable ChatResponse response) {
-        if (response == null) {
-            return List.of();
-        }
-        Object docs =
-                response.getMetadata()
-                        .getOrDefault(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT, List.of());
-        return docs instanceof List<?> list
-                ? list.stream().map(Document.class::cast).toList()
-                : List.of();
     }
 
     /**

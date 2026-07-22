@@ -15,12 +15,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Browser-scoped conversation sidebar surface — the cloud-safe REST API the React sidebar reads
- * (list / reopen / delete). Every call is scoped by the {@code X-Browser-Id} header, so a browser
- * only sees its own conversations.
- *
- * <p>{@code X-Browser-Id} is a guessable client id, not authentication — a deliberate "public demo,
- * per-browser isolation" posture (ADR-017), not real multi-tenancy.
+ * Browser-scoped conversation sidebar API (list / reopen / delete), scoped by the {@code
+ * X-Browser-Id} header so a browser only sees its own conversations — per-browser isolation for a
+ * public demo, not authentication.
  */
 @RestController
 @RequestMapping("/api/conversations")

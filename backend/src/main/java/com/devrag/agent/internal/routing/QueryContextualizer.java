@@ -15,19 +15,15 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
 /**
- * Conversational query contextualization ("condense question"): rewrites a follow-up message into a
- * STANDALONE query using the recent conversation, BEFORE retrieval — so "how do I disable them?"
- * becomes "how to disable Quarkus dev services" and retrieves the right docs. This is what makes
- * multi-turn memory usable: retrieval is otherwise history-blind (the classifier runs before the
- * memory advisor), so anaphora follow-ups retrieve poorly and the grounding then refuses them.
+ * Conversational query contextualization ("condense question"): rewrites a follow-up into a
+ * STANDALONE query using recent history before retrieval, so "how do I disable them?" becomes "how
+ * to disable Quarkus dev services" and retrieves the right docs. Retrieval is otherwise
+ * history-blind (the classifier runs before the memory advisor), so anaphora follow-ups retrieve
+ * poorly and grounding then refuses them.
  *
- * <p>Runs in {@code RagPromptBuilder} so the rewritten query becomes the user message every
- * downstream stage sees — classifier, decomposer, and both retrieval paths (single-query +
- * multi-hop sub-queries) — uniformly. Reads history straight from {@link ChatMemory} by {@code
- * conversationId} (not via advisor order). A cheap Haiku call (the {@code @Qualifier("classifier")}
- * client), mirroring {@code QueryClassifier}'s structured-output + fail-safe pattern: any miss
- * returns the raw query, so a contextualization blip never breaks the request. No-op on the first
- * turn (no history) and for session-less / MCP calls (stateless, invariant #1).
+ * <p>A cheap Haiku call (the {@code @Qualifier("classifier")} client) reading history straight from
+ * {@link ChatMemory}; fail-safe — any miss returns the raw query, so a blip never breaks the
+ * request. No-op on the first turn and for session-less / MCP calls.
  */
 @Slf4j
 @Service
@@ -73,18 +69,8 @@ public class QueryContextualizer {
             if (history.isEmpty()) {
                 return rawQuery; // first turn — nothing to resolve
             }
-            String userMessage = renderHistory(history) + "\n\nLatest user message: " + rawQuery;
-            var raw =
-                    Objects.requireNonNullElse(
-                            classifierClient
-                                    .prompt()
-                                    .system(systemPrompt)
-                                    .user(userMessage)
-                                    .call()
-                                    .content(),
-                            "");
-            var parsed = CONVERTER.convert(raw);
-            String standalone = parsed == null ? null : parsed.standaloneQuery();
+            var standalone =
+                    rewrite(renderHistory(history) + "\n\nLatest user message: " + rawQuery);
             if (standalone == null || standalone.isBlank()) {
                 return rawQuery;
             }
@@ -92,11 +78,24 @@ public class QueryContextualizer {
             log.debug("query-contextualized raw='{}' standalone='{}'", rawQuery, result);
             return result;
         } catch (RuntimeException e) {
-            // A contextualization blip must never break the request — log + fall back to the raw
-            // query.
             log.warn("query-contextualize-failed raw='{}' err={}", rawQuery, e.getMessage());
             return rawQuery;
         }
+    }
+
+    /** One Haiku call → the standalone rewrite, or null when the model returned nothing usable. */
+    private @Nullable String rewrite(String userMessage) {
+        var raw =
+                Objects.requireNonNullElse(
+                        classifierClient
+                                .prompt()
+                                .system(systemPrompt)
+                                .user(userMessage)
+                                .call()
+                                .content(),
+                        "");
+        var parsed = CONVERTER.convert(raw);
+        return parsed == null ? null : parsed.standaloneQuery();
     }
 
     private static String renderHistory(List<Message> history) {

@@ -3,30 +3,26 @@ package com.devrag.agent.internal.citation;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Computes a browser <em>Text Fragment</em> directive ({@code :~:text=…}, the URL Fragment Text
- * Directive standard) that scrolls to and highlights the exact phrase an answer quoted from a cited
- * chunk. Derived entirely server-side at citation time — both the answer text and each cited
- * chunk's full text are already on hand — so it needs no model/prompt change and no re-ingest
- * (plan: precise citation deep-links).
+ * Computes a browser <em>Text Fragment</em> directive ({@code :~:text=…}) that scrolls to and
+ * highlights the exact phrase an answer quoted from a cited chunk — derived server-side from the
+ * answer + chunk text, so no model/prompt change.
  *
- * <p>The phrase is the <b>longest contiguous run of words present in both</b> the answer and the
- * chunk: words are compared normalized (lowercased, surrounding punctuation stripped, inline {@code
- * [n]} citation markers removed), but the emitted directive uses the chunk's <em>verbatim</em> text
- * for that run so it matches the rendered page exactly. Below a small threshold (too few words /
- * chars) it returns {@code null} so trivial or ambiguous overlaps don't highlight — the citation
- * then keeps its plain line/file anchor. Long runs are encoded as {@code text=<start>,<end>}
- * (first/last few words only) to keep the URL short while still highlighting the whole span;
- * unsupported browsers ignore the directive and land on the element anchor.
+ * <p>The phrase is the longest contiguous run of words in both: matched on a normalized form
+ * (lowercased, surrounding punctuation stripped, inline {@code [n]} markers removed) but emitted
+ * <em>verbatim</em> so it matches the rendered page. Below a small threshold → {@code null} (the
+ * citation keeps its plain anchor). A long run is encoded as {@code text=<start>,<end>} to keep the
+ * URL short; unsupported browsers ignore it and land on the element anchor.
  */
 final class TextFragment {
 
-    /** Below these the overlap is too weak to be a confident, unambiguous highlight. */
+    /** Below these the overlap is too weak to highlight confidently. */
     private static final int MIN_WORDS = 4;
 
     private static final int MIN_CHARS = 15;
@@ -47,18 +43,12 @@ final class TextFragment {
 
     private TextFragment() {}
 
-    /**
-     * The text-fragment directive ({@code :~:text=…}) for the longest verbatim run shared between
-     * {@code answer} and {@code chunkText}, or {@code null} when the overlap is below threshold.
-     * The caller appends it to the citation URL (after {@code #} or an existing element anchor).
-     */
-    // A matched phrase: the text-fragment directive + the chunk char offset it begins at.
+    /** A matched phrase: the text-fragment directive + the chunk char offset it begins at. */
     record Match(String directive, int chunkStart) {}
 
     /**
-     * The longest shared run between {@code answer} and {@code chunkText} as a {@link Match} — the
-     * {@code directive} plus {@code chunkStart} (used to resolve a drama quote to its exact line,
-     * ADR-0009 D9.5); {@code null} when the overlap is below threshold.
+     * The longest shared run between {@code answer} and {@code chunkText} as a {@link Match}
+     * (directive + the chunk char offset it begins at), or {@code null} when below threshold.
      */
     static @Nullable Match match(String answer, String chunkText) {
         var answerWords = normalizedWords(stripMarkers(answer));
@@ -81,8 +71,7 @@ final class TextFragment {
         if (run.length() <= INLINE_MAX_WORDS) {
             return new Match(":~:text=" + encode(phrase), chunkStart);
         }
-        // Long run: highlight start..end by naming only the first/last few words (shorter, robust
-        // URL).
+        // Long run: name only the first/last few words (shorter, more robust URL).
         int headEnd = run.start + BOUND_WORDS - 1;
         int tailStart = run.end() - BOUND_WORDS + 1;
         var head =
@@ -123,7 +112,7 @@ final class TextFragment {
             int[] tmp = prev;
             prev = curr;
             curr = tmp;
-            java.util.Arrays.fill(curr, 0);
+            Arrays.fill(curr, 0);
         }
         return bestLen == 0 ? null : new Run(bestChunkEnd - bestLen + 1, bestLen);
     }

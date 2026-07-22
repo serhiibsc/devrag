@@ -7,5 +7,6 @@ record FilterDecision(
         @Nullable List<String> characters,
         @Nullable String act,
         @Nullable String scene,
+        @Nullable String play,
         double confidence,
         String rationale) {}

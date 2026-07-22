@@ -1,9 +1,6 @@
 package com.devrag.eval;
 
-/**
- * Header inputs for the results document (ADR-018). {@code date} is required (D9.4
- * reproducibility).
- */
+/** Header inputs for the results document. {@code date} is required (reproducibility). */
 public record ReportMeta(
         String date,
         String corpusRef,

@@ -1,6 +1,5 @@
 package com.devrag.eval;
 
-import com.devrag.DevRagApplication;
 import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.routing.PreRetrievalPlanner;
@@ -8,10 +7,21 @@ import com.devrag.common.CorpusIds;
 import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
+import com.devrag.testsupport.EvalTestSupport;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openai.client.OpenAIClient;
+import com.openai.client.OpenAIClientAsync;
+import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.client.okhttp.OpenAIOkHttpClientAsync;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
@@ -20,11 +30,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
@@ -36,24 +49,33 @@ import org.springframework.context.ConfigurableApplicationContext;
  * <ol>
  *   <li><b>sonnet-no-rag</b> — frontier model answering from memory (no retrieval): produces real
  *       quotes but typically fabricates the FTLN → low citation accuracy. The baseline.
- *   <li><b>opus-no-rag / fable-no-rag</b> — bigger models from memory: does scale make FTLNs
- *       memorizable? (Pre-empts the "weak baseline" objection — the memory column should stay ~0%
- *       up to the most capable model available.)
+ *   <li><b>opus-no-rag / fable-no-rag / gpt-no-rag / deepseek-no-rag</b> — bigger (and cheaper)
+ *       models from memory: does scale make FTLNs memorizable? (Pre-empts the "weak baseline"
+ *       objection — the memory column should stay ~0% across the whole price range.) {@code
+ *       gpt-no-rag} (gpt-5.6-terra) and {@code deepseek-no-rag} make that cross-vendor: fabricated
+ *       citations aren't Anthropic-specific.
  *   <li><b>haiku-rag</b> — cheap model + retrieved drama context: cites a real FTLN whose speech
  *       contains the quote → high accuracy, lower cost. <b>The headline.</b>
  *   <li><b>opus-rag</b> — frontier + RAG: does a bigger answer model lift correctness?
  *   <li><b>fable-rag</b> — Anthropic's most capable model (Claude Fable 5) + RAG, the ceiling.
- *       Priced at 2× Opus (~$1–2 for the full 38-question run); thinking is always on (never send a
- *       thinking or temperature parameter — the local profile already omits both).
+ *       Priced at 2× Opus; thinking is always on (never send a thinking or temperature parameter —
+ *       the local profile already omits both, and a generous {@code max_tokens} keeps the always-on
+ *       thinking from truncating the JSON answer).
+ *   <li><b>deepseek-rag / deepseek-pro-rag</b> — cross-vendor RAG, the first test of the thesis
+ *       outside Anthropic's family (the other rag arms are all Anthropic, so "recall bounds
+ *       correctness" is otherwise a single-vendor result). Read them on <b>citation-acc</b>:
+ *       cited-golden is capped by retrieval recall, which opus/fable already saturate, so grounding
+ *       fidelity is the only axis with headroom left.
  * </ol>
  *
- * <p>One context boot; the answer model is overridden <em>per call</em> via {@link
- * AnthropicChatOptions} so the Haiku helpers (classifier/router) stay on their configured model.
- * RAG arms retrieve through the production planner→retriever with {@code corpus=drama} pinned and
- * the {@code character} metadata filter applied — the real UI workflow, and decisive for recall:
- * semantic-only retrieval over archaic verse is ~13%@8, the filter lifts it to ~79%@8 (see {@link
- * #retrievalRecallDiagnostic()}). The similarity floor is dropped to 0 (the prod 0.5 is
- * OpenAI-calibrated; bge-m3 drama scores sit below it).
+ * <p>One context boot; the answer model is overridden <em>per call</em> via {@link ChatOptions}
+ * (Anthropic, or a directly-built OpenAI client for the cross-vendor arm) so the Haiku helpers
+ * (classifier/router) stay on their configured model. RAG arms retrieve through the production
+ * planner→retriever with {@code corpus=drama} pinned and the {@code character} metadata filter
+ * applied — the real UI workflow, and decisive for recall: semantic-only retrieval over archaic
+ * verse is ~13%@8, the filter lifts it to ~79%@8 (see {@link #retrievalRecallDiagnostic()}). The
+ * similarity floor is dropped to 0 (the prod 0.5 is OpenAI-calibrated; bge-m3 drama scores sit
+ * below it).
  *
  * <p>{@code @Tag("eval")} → excluded from CI. Preconditions (user-run): local Qdrant with the
  * {@code devrag_drama_1024} collection ingested (Step C) <em>and</em> the Quarkus {@code
@@ -72,6 +94,13 @@ class ShakespeareEvalTest {
     // topK kept generous so the answering line is in context for hard paraphrases; cost stays
     // cents.
     private static final int TOP_K = 8;
+
+    // Per-call answer-token headroom. Fable/Sonnet thinking is always on and shares this budget
+    // with
+    // the JSON answer; OpenAI reasoning models (gpt-5.6) likewise. Keep it well above the tiny
+    // EvalAnswer so a long thinking/reasoning pass can't truncate the object (unbalanced braces →
+    // safeConvert's recovery fails → a false "unanswered"). Unused tokens are not billed.
+    private static final int ANSWER_MAX_TOKENS = 8192;
     private static final String CORPUS_REF =
             "Folger Shakespeare — 7 plays (`data/folger`), `devrag_drama_1024` (bge-m3, local Ollama)."
                     + " RAG arms retrieve corpus=drama with the `character` metadata filter (the real"
@@ -83,21 +112,133 @@ class ShakespeareEvalTest {
                     + " RRF, no cosine floor — ADR-017 D3)";
 
     /**
-     * model = answer model id; in/out = list price USD per 1M tokens (for the cost column). Source:
-     * Anthropic list pricing as of 2026-07-08 (verified against the published price list) —
-     * deliberately LIST price, not promos: Sonnet 5 has an intro $2/$10 discount through
-     * 2026-08-31, which would silently drift the cost column when it lapses.
+     * Which vendor SDK/endpoint an arm's model id routes to, and the config needed to reach it.
+     * Everything vendor-specific is data here, so adding a vendor is one entry rather than a new
+     * branch at each call site.
+     *
+     * <p>{@code envVar}/{@code baseUrl} are null for Anthropic (its client comes from the booted
+     * context, not a directly-built one). A null {@code baseUrl} on an OpenAI-wire vendor means the
+     * SDK default endpoint. {@code capsWithMaxCompletionTokens} is the wire dialect: OpenAI's
+     * reasoning models require {@code max_completion_tokens}, while DeepSeek's OpenAI-compatible
+     * endpoint accepts only {@code max_tokens}.
      */
-    private record Arm(String label, String model, boolean rag, double inPrice, double outPrice) {}
+    private enum Provider {
+        ANTHROPIC(null, null, false),
+        OPENAI("OPENAI_API_KEY", null, true),
+        DEEPSEEK("DEEPSEEK_API_KEY", "https://api.deepseek.com", false);
+
+        private final @Nullable String envVar;
+        private final @Nullable String baseUrl;
+        private final boolean capsWithMaxCompletionTokens;
+
+        Provider(
+                @Nullable String envVar,
+                @Nullable String baseUrl,
+                boolean capsWithMaxCompletionTokens) {
+            this.envVar = envVar;
+            this.baseUrl = baseUrl;
+            this.capsWithMaxCompletionTokens = capsWithMaxCompletionTokens;
+        }
+
+        /** Vendors reached through the OpenAI wire format (and so the OpenAI SDK client). */
+        boolean isOpenAiWire() {
+            return this != ANTHROPIC;
+        }
+
+        @Nullable String envVar() {
+            return envVar;
+        }
+
+        @Nullable String baseUrl() {
+            return baseUrl;
+        }
+
+        boolean capsWithMaxCompletionTokens() {
+            return capsWithMaxCompletionTokens;
+        }
+    }
+
+    /**
+     * model = answer model id; in/out = list price USD per 1M tokens (for the cost column).
+     * Sources: Anthropic + OpenAI + DeepSeek list pricing as of 2026-07-22 (verified against the
+     * published price lists) — deliberately LIST price, not promos: Sonnet 5 has an intro $2/$10
+     * discount through 2026-08-31, which would silently drift the cost column when it lapses.
+     * DeepSeek prices are the cache-MISS input rate (its cache-hit rate is ~50× lower, so quoting
+     * the hit rate would flatter the arm on a set where every question is distinct). {@code
+     * provider} selects the vendor (default Anthropic).
+     *
+     * <p><b>Order is load-bearing:</b> {@code ShakespeareResultsWriter} picks the report's headline
+     * arms positionally — the first {@code rag=false} and the first {@code rag=true} entry. New
+     * arms are appended within their group so the established {@code haiku-rag} vs {@code
+     * sonnet-no-rag} headline survives.
+     */
+    private record Arm(
+            String label,
+            String model,
+            boolean rag,
+            double inPrice,
+            double outPrice,
+            Provider provider) {
+        Arm(String label, String model, boolean rag, double inPrice, double outPrice) {
+            this(label, model, rag, inPrice, outPrice, Provider.ANTHROPIC);
+        }
+    }
 
     private static final List<Arm> ARMS =
             List.of(
                     new Arm("sonnet-no-rag", "claude-sonnet-5", false, 3.0, 15.0),
                     new Arm("opus-no-rag", "claude-opus-4-8", false, 5.0, 25.0),
                     new Arm("fable-no-rag", "claude-fable-5", false, 10.0, 50.0),
+                    // Cross-vendor memory baseline: a frontier OpenAI model (gpt-5.6-terra) from
+                    // memory — proves the fabricated-citation result isn't Anthropic-specific (no
+                    // GPT
+                    // tier has FTLNs memorized, so terra fabricates them exactly as sol would, at
+                    // far
+                    // less latency/cost). No RAG.
+                    new Arm("gpt-no-rag", "gpt-5.6-terra", false, 2.5, 15.0, Provider.OPENAI),
+                    new Arm(
+                            "deepseek-no-rag",
+                            "deepseek-v4-flash",
+                            false,
+                            0.14,
+                            0.28,
+                            Provider.DEEPSEEK),
                     new Arm("haiku-rag", "claude-haiku-4-5", true, 1.0, 5.0),
                     new Arm("opus-rag", "claude-opus-4-8", true, 5.0, 25.0),
-                    new Arm("fable-rag", "claude-fable-5", true, 10.0, 50.0));
+                    new Arm("fable-rag", "claude-fable-5", true, 10.0, 50.0),
+                    // Cross-vendor RAG: the thesis (recall, not the answer model, bounds
+                    // correctness) is otherwise shown only within Anthropic's family. Judge these
+                    // on
+                    // citation-acc — cited-golden is capped by retrieval recall, which opus/fable
+                    // already saturate, so only grounding fidelity has headroom left to move.
+                    new Arm(
+                            "deepseek-rag",
+                            "deepseek-v4-flash",
+                            true,
+                            0.14,
+                            0.28,
+                            Provider.DEEPSEEK),
+                    new Arm(
+                            "deepseek-pro-rag",
+                            "deepseek-v4-pro",
+                            true,
+                            0.435,
+                            0.87,
+                            Provider.DEEPSEEK));
+
+    /**
+     * Arms to run — all of {@link #ARMS}, or the {@code -Deval.arms=label1,label2} subset (e.g. a
+     * cheap {@code fable-no-rag,fable-rag} pass to validate Fable before paying for every arm).
+     * Unknown labels select nothing, caught by the "no arms completed" guard.
+     */
+    private static List<Arm> selectedArms() {
+        var csv = System.getProperty("eval.arms");
+        if (csv == null || csv.isBlank()) {
+            return ARMS;
+        }
+        var wanted = List.of(csv.replaceAll("\\s", "").split(","));
+        return ARMS.stream().filter(a -> wanted.contains(a.label())).toList();
+    }
 
     /**
      * The arm's structured answer — forced via {@link BeanOutputConverter}, so no regex parsing.
@@ -106,6 +247,23 @@ class ShakespeareEvalTest {
 
     private static final BeanOutputConverter<EvalAnswer> CONVERTER =
             new BeanOutputConverter<>(EvalAnswer.class);
+
+    private static final ObjectMapper CACHE_MAPPER = new ObjectMapper();
+
+    /**
+     * One cached raw probe: the model's per-generation texts plus the fields scoring needs but
+     * can't re-derive offline (retrieval hit, tokens, latency), keyed by arm label + question
+     * index. A live run writes these; {@code -Deval.replay} re-scores from them with no boot and no
+     * API calls.
+     */
+    private record CachedProbe(
+            String arm,
+            int qIdx,
+            List<String> genTexts,
+            boolean goldenRetrieved,
+            int inTok,
+            int outTok,
+            long latencyMs) {}
 
     private static final String MEMORY_SYSTEM =
             """
@@ -128,7 +286,7 @@ class ShakespeareEvalTest {
     @Test
     void runCitationCostEval() {
         var date = ResultsWriter.requireDate(); // D9.4: -Deval.date required, no now()
-        requireAnthropicKey(); // fail fast, not after a 1-min boot + 38 × 401s
+        var arms = selectedArms(); // all arms, or the -Deval.arms=<labels> subset
         var dramaDir = ShakespeareGoldenSet.locate("data/folger");
         var yaml = ShakespeareGoldenSet.locate("docs/eval/shakespeare.yaml");
         var index = FtlnIndex.fromDir(dramaDir);
@@ -139,17 +297,88 @@ class ShakespeareEvalTest {
         boolean hybrid = Boolean.getBoolean("eval.hybrid");
         var corpusRef = hybrid ? CORPUS_REF + HYBRID_REF_SUFFIX : CORPUS_REF;
 
+        // -Deval.replay → re-score the raw responses a prior live run cached: no boot, no API
+        // calls,
+        // no keys. Valid when you changed parsing/scoring/reporting; a
+        // prompt/model/question/retrieval
+        // change needs a fresh live run (the cache would be stale).
+        if (Boolean.getBoolean("eval.replay")) {
+            replayFromCache(yaml, date, corpusRef, arms, questions, index, hybrid);
+            return;
+        }
+        // Any Anthropic arm needs the key for its answer call — and EVERY rag arm needs it too,
+        // whatever its vendor, because retrieval runs through the planner's Haiku
+        // classify/decompose
+        // calls (retrieveDocs → planner.plan). Gating on provider alone let a non-Anthropic rag arm
+        // past this check and into 401s deep in the run.
+        if (arms.stream().anyMatch(a -> a.provider() == Provider.ANTHROPIC || a.rag())) {
+            EvalTestSupport.requireAnthropicKey(); // fail fast, not after a 1-min boot + 50 × 401s
+        }
+
+        // -Deval.resume → reuse any already-cached (arm, question) response and call the model ONLY
+        // for the gaps (e.g. finish an arm an API-credit cap cut short). Reused responses are
+        // carried
+        // into the merged cache write, so the arm ends up whole.
+        boolean resume = Boolean.getBoolean("eval.resume");
+        var prior = resume ? loadCache(cacheFile(yaml, date, hybrid)) : List.<CachedProbe>of();
+
+        var cache = new ArrayList<CachedProbe>();
         var results = new ArrayList<ShakespeareArmResult>();
         try (ConfigurableApplicationContext ctx = hybrid ? bootHybrid() : boot()) {
             var chatClient = ctx.getBean(ChatClient.class);
+            // Cross-vendor clients are built directly (spring.ai.model.chat=anthropic backs off
+            // OpenAI's chat auto-config), and only for the providers a selected arm actually needs.
+            // A provider whose key is absent maps to null → its live calls are skipped (cached ones
+            // still replay), so one missing key never fails the other vendors' arms.
+            var vendorClients = new EnumMap<Provider, ChatClient>(Provider.class);
+            arms.stream()
+                    .map(Arm::provider)
+                    .filter(Provider::isOpenAiWire)
+                    .distinct()
+                    .forEach(
+                            p -> {
+                                // Absent key → leave the provider out; get() then yields null and
+                                // the arm is skipped, so the map's value type stays non-null.
+                                var client = buildOpenAiWireClient(p);
+                                if (client != null) {
+                                    vendorClients.put(p, client);
+                                }
+                            });
             var planner = ctx.getBean(PreRetrievalPlanner.class);
             var retriever = ctx.getBean(DocumentRetriever.class);
 
-            for (var arm : ARMS) {
+            for (var arm : arms) {
+                var armClient =
+                        arm.provider().isOpenAiWire()
+                                ? vendorClients.get(arm.provider())
+                                : chatClient;
+                if (armClient == null && !resume) {
+                    log.warn("skipping arm {} — {} not set", arm.label(), arm.provider().envVar());
+                    continue;
+                }
                 log.info("running arm {} (model={}, rag={})", arm.label(), arm.model(), arm.rag());
                 var samples = new ArrayList<Sample>();
-                for (var q : questions) {
-                    var s = probe(arm, chatClient, planner, retriever, index, q);
+                for (int qi = 0; qi < questions.size(); qi++) {
+                    var q = questions.get(qi);
+                    var hit = resume ? findCached(prior, arm.label(), qi) : null;
+                    Sample s;
+                    if (hit != null) {
+                        cache.add(hit); // carry the reused response into the merged write
+                        s =
+                                score(
+                                        arm.label(),
+                                        hit.genTexts(),
+                                        hit.goldenRetrieved(),
+                                        hit.inTok(),
+                                        hit.outTok(),
+                                        hit.latencyMs(),
+                                        q,
+                                        index);
+                    } else if (armClient == null) {
+                        continue; // an OpenAI gap we have no key to fill — leave it out
+                    } else {
+                        s = probe(arm, armClient, planner, retriever, index, q, qi, cache);
+                    }
                     if (s != null) {
                         samples.add(s);
                     }
@@ -167,12 +396,14 @@ class ShakespeareEvalTest {
                 results.add(aggregate(arm, questions.size(), samples));
             }
         }
+        writeCache(cacheFile(yaml, date, hybrid), cache);
 
         if (results.isEmpty()) {
             throw new IllegalStateException("No arms completed (check infra / API credits above).");
         }
         var written =
-                ShakespeareResultsWriter.write(experimentsDir(yaml), date, corpusRef, results);
+                ShakespeareResultsWriter.write(
+                        EvalTestSupport.experimentsDir(), date, corpusRef, results);
         log.info("shakespeare eval written to {} ({} arms)", written, results.size());
     }
 
@@ -280,7 +511,8 @@ class ShakespeareEvalTest {
     }
 
     /**
-     * One question through one arm: structured answer → score against the FtlnIndex ground truth.
+     * One question through one arm (LIVE): call the model, cache the raw response, then {@link
+     * #score} it. Caching the raw generation texts lets {@code -Deval.replay} re-score offline.
      */
     private @Nullable Sample probe(
             Arm arm,
@@ -288,7 +520,9 @@ class ShakespeareEvalTest {
             PreRetrievalPlanner planner,
             DocumentRetriever retriever,
             FtlnIndex index,
-            ShakespeareEvalQuestion q) {
+            ShakespeareEvalQuestion q,
+            int qIdx,
+            List<CachedProbe> cache) {
         try {
             List<Document> docs =
                     arm.rag() ? retrieveDocs(planner, retriever, q) : List.<Document>of();
@@ -304,59 +538,79 @@ class ShakespeareEvalTest {
             var response =
                     chatClient
                             .prompt()
-                            .options(AnthropicChatOptions.builder().model(arm.model()))
+                            .options(optionsFor(arm))
                             .system(system)
                             .user(user)
                             .call()
                             .chatResponse();
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
-            String text = response == null ? "" : response.getResult().getOutput().getText();
+            List<String> genTexts = response == null ? List.of() : generationTexts(response);
             var usage = response == null ? null : response.getMetadata().getUsage();
             int inTok = usage == null ? 0 : orZero(usage.getPromptTokens());
             int outTok = usage == null ? 0 : orZero(usage.getCompletionTokens());
 
-            var ans = safeConvert(text);
-            String play = ans == null ? null : ans.play();
-            Integer ftln = ans == null ? null : ans.ftln();
-            String quote = ans == null ? null : ans.quote();
-
-            boolean answered = ftln != null && quote != null && !quote.isBlank();
-            // Use the model's stated play when present, else the question's golden play (the
-            // question already names it) — fair to both arms.
-            String citedPlay = play != null && !play.isBlank() ? play : q.play();
-            boolean accurate = ShakespeareMetrics.citationAccurate(citedPlay, ftln, quote, index);
-            boolean golden = ShakespeareMetrics.citedGolden(ftln, q.goldenFtln());
-            // quote-real is play-scoped to the question's play: a real line, cite or not.
-            boolean quoteReal = ShakespeareMetrics.quoteReal(q.play(), quote, index);
-
-            log.info(
-                    "arm={} play={} ftln={} acc={} golden={} qReal={} recalled={} ms={} in={} out={}"
-                            + " q='{}'",
-                    arm.label(),
-                    citedPlay,
-                    ftln,
-                    accurate,
-                    golden,
-                    quoteReal,
-                    goldenRetrieved,
-                    latencyMs,
-                    inTok,
-                    outTok,
-                    q.question());
-            log.debug("arm={} raw={}", arm.label(), text.replaceAll("\\s+", " "));
-            return new Sample(
-                    answered,
-                    accurate,
-                    golden,
-                    quoteReal,
-                    goldenRetrieved,
-                    latencyMs,
-                    inTok,
-                    outTok);
+            cache.add(
+                    new CachedProbe(
+                            arm.label(),
+                            qIdx,
+                            genTexts,
+                            goldenRetrieved,
+                            inTok,
+                            outTok,
+                            latencyMs));
+            return score(
+                    arm.label(), genTexts, goldenRetrieved, inTok, outTok, latencyMs, q, index);
         } catch (RuntimeException e) {
             log.warn("probe failed arm={} q='{}': {}", arm.label(), q.question(), e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Score one probe's raw generation texts against the FtlnIndex ground truth — the single
+     * scoring path shared by the live run and {@code -Deval.replay}, so the two can never diverge.
+     */
+    private Sample score(
+            String armLabel,
+            List<String> genTexts,
+            boolean goldenRetrieved,
+            int inTok,
+            int outTok,
+            long latencyMs,
+            ShakespeareEvalQuestion q,
+            FtlnIndex index) {
+        String text = String.join("\n", genTexts);
+        var ans = safeConvert(text);
+        String play = ans == null ? null : ans.play();
+        Integer ftln = ans == null ? null : ans.ftln();
+        String quote = ans == null ? null : ans.quote();
+
+        boolean answered = ftln != null && quote != null && !quote.isBlank();
+        // Use the model's stated play when present, else the question's golden play (the question
+        // already names it) — fair to both arms.
+        String citedPlay = play != null && !play.isBlank() ? play : q.play();
+        boolean accurate = ShakespeareMetrics.citationAccurate(citedPlay, ftln, quote, index);
+        boolean golden = ShakespeareMetrics.citedGolden(ftln, q.goldenFtln());
+        // quote-real is play-scoped to the question's play: a real line, cite or not.
+        boolean quoteReal = ShakespeareMetrics.quoteReal(q.play(), quote, index);
+
+        log.info(
+                "arm={} play={} ftln={} acc={} golden={} qReal={} recalled={} ms={} in={} out={}"
+                        + " q='{}'",
+                armLabel,
+                citedPlay,
+                ftln,
+                accurate,
+                golden,
+                quoteReal,
+                goldenRetrieved,
+                latencyMs,
+                inTok,
+                outTok,
+                q.question());
+        log.debug("arm={} raw={}", armLabel, text.replaceAll("\\s+", " "));
+        return new Sample(
+                answered, accurate, golden, quoteReal, goldenRetrieved, latencyMs, inTok, outTok);
     }
 
     /** Top-K drama passages through the production planner→retriever, corpus + character pinned. */
@@ -471,9 +725,27 @@ class ShakespeareEvalTest {
             int outTok) {}
 
     /**
+     * The non-blank text of EVERY generation, not just {@code getResult()}. Spring AI's Anthropic
+     * mapping emits one {@link org.springframework.ai.chat.model.Generation} per content block, and
+     * with extended thinking (always on for Fable 5) the thinking block comes first — so {@code
+     * getResult().getOutput().getText()} is the empty thinking block while the JSON lives in a
+     * later generation. Scoring joins these; {@link #safeConvert} then strips any leading prose.
+     */
+    private static List<String> generationTexts(ChatResponse response) {
+        return response.getResults().stream()
+                .map(g -> g.getOutput().getText())
+                .filter(t -> t != null && !t.isBlank())
+                .toList();
+    }
+
+    /**
      * Parse the model's JSON into {@link EvalAnswer}; a malformed reply → {@code null} (a miss).
      */
     private @Nullable EvalAnswer safeConvert(String text) {
+        // Empty content (e.g. a `refusal` stop reason) is an honest miss, not a parse failure.
+        if (text == null || text.isBlank()) {
+            return null;
+        }
         var direct = tryConvert(text);
         if (direct != null) {
             return direct;
@@ -506,20 +778,178 @@ class ShakespeareEvalTest {
     }
 
     /**
-     * Fail before the boot if the answer key is missing — else every arm 401s and wastes a minute.
+     * Per-call model + token options, by provider. Only the model and a generous answer-token cap
+     * are set — never temperature or a thinking parameter: Fable/Opus 4.8 reject {@code
+     * temperature}, Fable's thinking is always on (the local profile omits both), and gpt-5.6
+     * reasoning models reject {@code temperature} and use {@code max_completion_tokens} instead of
+     * {@code max_tokens}.
      */
-    private static void requireAnthropicKey() {
-        var key = System.getenv("ANTHROPIC_API_KEY");
+    private static ChatOptions.Builder<?> optionsFor(Arm arm) {
+        if (!arm.provider().isOpenAiWire()) {
+            return AnthropicChatOptions.builder().model(arm.model()).maxTokens(ANSWER_MAX_TOKENS);
+        }
+        var openAi = OpenAiChatOptions.builder().model(arm.model());
+        // Same options class, different wire dialect: gpt-5.6 reasoning models require
+        // max_completion_tokens, while DeepSeek's OpenAI-compatible endpoint accepts only
+        // max_tokens (sending the wrong one is rejected, not silently ignored).
+        return arm.provider().capsWithMaxCompletionTokens()
+                ? openAi.maxCompletionTokens(ANSWER_MAX_TOKENS)
+                : openAi.maxTokens(ANSWER_MAX_TOKENS);
+    }
+
+    /**
+     * ChatClient for a cross-vendor arm, built directly from the official OpenAI SDK client (Spring
+     * AI's OpenAI chat auto-config is off under {@code spring.ai.model.chat=anthropic}). Any vendor
+     * exposing the OpenAI wire format reuses it — only the key and base URL differ. Both sync and
+     * async clients are supplied so {@code OpenAiChatModel.build()} never falls back to an unkeyed
+     * client. Returns {@code null} when the key is absent so the arm is skipped, not failed.
+     */
+    private static @Nullable ChatClient buildOpenAiWireClient(Provider provider) {
+        var envVar = provider.envVar();
+        var key = envVar == null ? null : System.getenv(envVar);
         if (key == null || key.isBlank() || "placeholder".equals(key)) {
-            throw new IllegalStateException(
-                    "ANTHROPIC_API_KEY is not set — export it before the eval (every arm would 401):"
-                            + " export ANTHROPIC_API_KEY=$(grep '^ANTHROPIC_API_KEY=' .env | cut -d= -f2-)");
+            return null;
+        }
+        var sync = OpenAIOkHttpClient.builder().apiKey(key);
+        var async = OpenAIOkHttpClientAsync.builder().apiKey(key);
+        var baseUrl = provider.baseUrl();
+        if (baseUrl != null) {
+            sync.baseUrl(baseUrl);
+            async.baseUrl(baseUrl);
+        }
+        OpenAIClient syncClient = sync.build();
+        OpenAIClientAsync asyncClient = async.build();
+        var model =
+                OpenAiChatModel.builder()
+                        .openAiClient(syncClient)
+                        .openAiClientAsync(asyncClient)
+                        .build();
+        return ChatClient.create(model);
+    }
+
+    /**
+     * Raw-response cache path (gitignored, survives {@code gradle clean}); one file per run mode.
+     */
+    private static Path cacheFile(Path yaml, String date, boolean hybrid) {
+        // yaml = .../docs/eval/shakespeare.yaml → repo root (docs/eval → docs → root)
+        Path repo = yaml.getParent().getParent().getParent();
+        return repo.resolve(".eval-cache")
+                .resolve("shakespeare-" + date + (hybrid ? "-hybrid" : "") + ".jsonl");
+    }
+
+    /**
+     * Persist the run's raw responses as JSONL for {@code -Deval.replay}, MERGING with any existing
+     * cache: entries for arms in this run replace their old versions; arms not in this run are
+     * kept. So partial runs accumulate — cache the expensive Fable arms once, later run only the
+     * cheap arms, then replay the whole table without re-paying for Fable.
+     */
+    private void writeCache(Path file, List<CachedProbe> fresh) {
+        try {
+            var freshArms = new HashSet<String>();
+            for (var c : fresh) {
+                freshArms.add(c.arm());
+            }
+            var merged = new ArrayList<CachedProbe>();
+            if (Files.exists(file)) {
+                for (var line : Files.readAllLines(file)) {
+                    if (!line.isBlank()) {
+                        var c = CACHE_MAPPER.readValue(line, CachedProbe.class);
+                        if (!freshArms.contains(c.arm())) {
+                            merged.add(c); // keep arms not re-run this time
+                        }
+                    }
+                }
+            }
+            merged.addAll(fresh);
+            Files.createDirectories(file.getParent());
+            var lines = new ArrayList<String>(merged.size());
+            for (var c : merged) {
+                lines.add(CACHE_MAPPER.writeValueAsString(c));
+            }
+            Files.write(file, lines);
+            log.info(
+                    "cached {} responses across {} arms → {} (re-score with -Deval.replay=true)",
+                    merged.size(),
+                    merged.stream().map(CachedProbe::arm).distinct().count(),
+                    file);
+        } catch (IOException e) {
+            log.warn("could not write eval cache {}: {}", file, e.getMessage());
         }
     }
 
-    private static Path experimentsDir(Path yaml) {
-        // yaml = .../docs/eval/shakespeare.yaml → .../docs → .../docs/experiments
-        return yaml.getParent().getParent().resolve("experiments");
+    /** Read the JSONL cache (empty list if absent or unreadable). */
+    private List<CachedProbe> loadCache(Path file) {
+        var out = new ArrayList<CachedProbe>();
+        try {
+            if (Files.exists(file)) {
+                for (var line : Files.readAllLines(file)) {
+                    if (!line.isBlank()) {
+                        out.add(CACHE_MAPPER.readValue(line, CachedProbe.class));
+                    }
+                }
+            }
+        } catch (IOException e) {
+            log.warn("could not read eval cache {}: {}", file, e.getMessage());
+        }
+        return out;
+    }
+
+    private static @Nullable CachedProbe findCached(List<CachedProbe> cache, String arm, int qIdx) {
+        for (var c : cache) {
+            if (c.qIdx() == qIdx && c.arm().equals(arm)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Re-score the cached raw responses into the same report a live run would write — no boot, no
+     * API calls, no keys. Only the selected arms present in the cache are emitted.
+     */
+    private void replayFromCache(
+            Path yaml,
+            String date,
+            String corpusRef,
+            List<Arm> arms,
+            List<ShakespeareEvalQuestion> questions,
+            FtlnIndex index,
+            boolean hybrid) {
+        var file = cacheFile(yaml, date, hybrid);
+        var cached = loadCache(file);
+        if (cached.isEmpty()) {
+            throw new IllegalStateException(
+                    "replay: no cached responses at " + file + " — do a live run first");
+        }
+        var results = new ArrayList<ShakespeareArmResult>();
+        for (var arm : arms) {
+            var samples =
+                    cached.stream()
+                            .filter(c -> c.arm().equals(arm.label()))
+                            .map(
+                                    c ->
+                                            score(
+                                                    arm.label(),
+                                                    c.genTexts(),
+                                                    c.goldenRetrieved(),
+                                                    c.inTok(),
+                                                    c.outTok(),
+                                                    c.latencyMs(),
+                                                    questions.get(c.qIdx()),
+                                                    index))
+                            .toList();
+            if (!samples.isEmpty()) {
+                results.add(aggregate(arm, questions.size(), samples));
+            }
+        }
+        if (results.isEmpty()) {
+            throw new IllegalStateException(
+                    "replay: no cached responses for the selected arms in " + file);
+        }
+        var written =
+                ShakespeareResultsWriter.write(
+                        EvalTestSupport.experimentsDir(), date, corpusRef, results);
+        log.info("shakespeare eval REPLAYED from cache → {} ({} arms)", written, results.size());
     }
 
     /**
@@ -530,24 +960,15 @@ class ShakespeareEvalTest {
      * byte-identical to dense).
      */
     private static ConfigurableApplicationContext boot(String... extraProperties) {
-        var args = new ArrayList<String>();
-        for (var property : extraProperties) {
-            args.add("--" + property);
-        }
-        return new SpringApplicationBuilder(DevRagApplication.class)
-                // `local` → Ollama bge-m3 (1024d), matching the ingested devrag_drama_1024.
-                .profiles("local")
-                .properties(
-                        "spring.main.web-application-type=none",
-                        // Deterministic single-hop top-K retrieval; corpus is pinned, not routed.
-                        "app.rag.router.enabled=false",
-                        "app.rag.multihop.enabled=false",
-                        "app.rag.corpus-router.enabled=false",
-                        // bge-m3 score range — the prod 0.5 floor (OpenAI-calibrated) near-empties
-                        // retrieval; the eval measures grounding, not the precision floor. (Hybrid
-                        // retrieval ignores the floor by design — RRF scores aren't cosine.)
-                        "app.rag.similarity-threshold=0")
-                .run(args.toArray(String[]::new));
+        // `local` → Ollama bge-m3 (1024d), matching the ingested devrag_drama_1024. Deterministic
+        // single-hop top-K retrieval; corpus is pinned, not routed.
+        return EvalTestSupport.bootEval(
+                List.of("local"),
+                Map.of(
+                        "app.rag.router.enabled", "false",
+                        "app.rag.multihop.enabled", "false",
+                        "app.rag.corpus-router.enabled", "false"),
+                extraProperties);
     }
 
     /**

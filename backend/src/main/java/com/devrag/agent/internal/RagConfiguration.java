@@ -29,14 +29,7 @@ class RagConfiguration {
             RrfFuser fuser,
             MultihopProperties props,
             MeterRegistry meterRegistry) {
-        return new MultiHopRetriever(
-                inner,
-                multihopExecutor,
-                props.rrfK(),
-                props.postFusionCap(),
-                props.perSubTopK(),
-                fuser,
-                meterRegistry);
+        return new MultiHopRetriever(inner, multihopExecutor, props, fuser, meterRegistry);
     }
 
     /**

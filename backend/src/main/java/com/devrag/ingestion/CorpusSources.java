@@ -3,11 +3,9 @@ package com.devrag.ingestion;
 import java.util.List;
 
 /**
- * Selects the active {@link CorpusSource} from all impls on the classpath by {@code corpusId} — the
- * multi-corpus SPI seam. Injecting {@code List<CorpusSource>} (rather than a single bean) is what
- * lets a second corpus (e.g. the Folger drama loader) coexist with the Quarkus one without a {@code
- * NoUniqueBeanDefinitionException}; the {@code ingest.corpus} property picks which one a produce
- * run ingests.
+ * Selects the active {@link CorpusSource} from all impls by {@code corpusId} ({@code
+ * ingest.corpus}) — injecting {@code List<CorpusSource>} lets multiple corpora coexist without a
+ * {@code NoUniqueBeanDefinitionException}.
  */
 final class CorpusSources {
 

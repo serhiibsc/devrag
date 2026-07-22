@@ -14,7 +14,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
  * Bounds worst-case spend on the public, unauthenticated answer surface ({@code /api/query*}) with
- * two layers, both → HTTP 429 (ADR-017 — cost protection, not access control; the demo stays open):
+ * two layers, both → HTTP 429 (cost protection, not access control; the demo stays open):
  *
  * <ol>
  *   <li><b>Per-IP rate limit</b> (in-memory Resilience4j {@link RateLimiter}, keyed by client IP
@@ -24,7 +24,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * </ol>
  *
  * <p>Rate limit is checked first (cheap, local) so a throttled caller doesn't consume daily quota.
- * Note: the per-IP limiter registry grows one entry per distinct IP — acceptable at demo scale.
  */
 @Slf4j
 class PublicApiRateLimitInterceptor implements HandlerInterceptor {

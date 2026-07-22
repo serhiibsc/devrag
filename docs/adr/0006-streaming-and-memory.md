@@ -34,7 +34,7 @@ Rationale: when Claude Desktop, Cursor, or Claude.ai calls a DevRAG MCP tool, th
 **Decision.**
 
 ### D7.1 — `Flux<ServerSentEvent<String>>` from a Servlet-stack MVC controller
-The streaming endpoint returns a Reactor `Flux`, **not** an `SseEmitter`. Spring MVC carries reactive return types via `ReactiveAdapterRegistry`: `ReactiveTypeHandler` adapts the `Flux` to an `SseEmitter` internally (its `SseEmitterSubscriber`) and streams over Tomcat's async servlet support. No WebFlux runtime — **invariant #6 (servlet stack only) holds**. `spring-webflux` is on the classpath transitively (Spring AI's OpenAI client uses `WebClient`), but the running server is embedded Tomcat (`tomcat-embed-core` via `spring-boot-starter-web`); the `Flux` is driven by `spring-webmvc`'s `ReactiveTypeHandler`, which blocks a servlet-async worker per emission.
+The streaming endpoint returns a Reactor `Flux`, **not** an `SseEmitter`. Spring MVC carries reactive return types via `ReactiveAdapterRegistry`: `ReactiveTypeHandler` adapts the `Flux` to an `SseEmitter` (its `SseEmitterSubscriber`) and streams over Tomcat's async servlet support, blocking a servlet-async worker per emission. No WebFlux runtime — **invariant #6 (servlet stack only) holds**: `spring-webflux` is on the classpath only transitively (Spring AI's OpenAI client uses `WebClient`), but the running server is embedded Tomcat (`tomcat-embed-core` via `spring-boot-starter-web`), and the `Flux` is driven by `spring-webmvc`'s `ReactiveTypeHandler`.
 
 **Async executor.** MVC's default async executor is an internal `SimpleAsyncTaskExecutor` ("not suitable for production under load"). `WebMvcAsyncConfig` overrides `configureAsyncSupport` to a virtual-thread `SimpleAsyncTaskExecutor` (`setVirtualThreads(true)`). A dedicated executor is used rather than Boot's `applicationTaskExecutor` because that bean backs off here — the app already defines a custom `Executor` (multi-hop fan-out, ADR-014 D6.5), tripping `TaskExecutionAutoConfiguration`'s `@ConditionalOnMissingBean(Executor.class)`. Virtual threads fit SSE: each stream holds its thread for the connection lifetime.
 
@@ -113,7 +113,7 @@ The repository contract is verified against a real Redis via TestContainers: rou
 **Consequences.**
 - **Cloud conversations survive scale-to-zero and restarts** (until TTL expires) — reverses ADR-015's "ephemeral by design" for `cloud` only.
 - **Local dev is unchanged** — no Redis dependency.
-- **New infra + networking** deferred to Day 11 and cost-controlled (provision for the Loom, delete after).
+- **New infra + networking** deferred to Day 11 and cost-controlled (provision for the demo recording, delete after).
 - **The admin surface is a privacy-relevant capability** — can read/delete any stored conversation. Acceptable for a single-user tool; would need authorization before multi-user exposure.
 - **GA-bump risk is bounded but real** — the artifact/property drift watch (D8.3) is the one thing to re-verify at Spring AI 2.0 GA.
 

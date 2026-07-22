@@ -30,7 +30,7 @@ class QueryDecomposerTest {
         return new QueryDecomposer(
                 client,
                 new ClassPathResource("prompts/decompose.md"),
-                new MultihopProperties(true, 5, 10, 60, MAX_SUB_QUERIES));
+                new MultihopProperties(true, 5, 10, 60, MAX_SUB_QUERIES, 2));
     }
 
     @Test

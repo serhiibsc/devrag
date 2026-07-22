@@ -17,10 +17,9 @@ import org.springframework.stereotype.Service;
 /**
  * Infers a drama metadata {@link FilterSpec} (speaker / act / scene) from the natural-language
  * query via a Haiku call — replacing the manual UI speaker dropdown so the filter travels with the
- * question and is re-inferred per turn (ADR-017 D12.3 update). Mirrors {@link CorpusRouter}:
- * structured output, prompt rendered once, never throws — a parse failure or no named speaker
- * yields {@link FilterSpec#none()} (no constraint, so retrieval is never starved by a bad
- * extraction).
+ * question and is re-inferred per turn. Mirrors {@link CorpusRouter}: structured output, prompt
+ * rendered once, never throws — a parse failure or no named speaker yields {@link
+ * FilterSpec#none()} (no constraint, so retrieval is never starved by a bad extraction).
  */
 @Slf4j
 @Service
@@ -60,12 +59,16 @@ public class FilterExtractor {
                         upperAll(decision.characters()),
                         blankToNull(decision.act()),
                         blankToNull(decision.scene()),
-                        null);
+                        null,
+                        // play is a title-case play title (e.g. "Macbeth"), matching the ingested
+                        // value verbatim — must NOT go through upperAll like the speaker names.
+                        blankToNull(decision.play()));
         log.debug(
-                "filter-extract characters={} act={} scene={} confidence={} rationale='{}'",
+                "filter-extract characters={} act={} scene={} play={} confidence={} rationale='{}'",
                 spec.characters(),
                 spec.act(),
                 spec.scene(),
+                spec.play(),
                 decision.confidence(),
                 decision.rationale());
         return spec;

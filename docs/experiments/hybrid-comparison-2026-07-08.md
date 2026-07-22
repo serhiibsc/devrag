@@ -124,19 +124,27 @@ haiku's cited-golden (84%) now *exceeds* its citation-acc (76%): FTLN correctnes
 quoting, which quote-real (76%) still binds. Fable rows remain output-parse artifacts, not
 capability — excluded from claims.
 
-## `search_docs` before/after
+## `search_docs` / demo before/after (cloud, 2026-07-08)
 
 | Query | dense (0.5 floor) | hybrid (RRF, top-K) |
 |---|---|---|
-| "to thine own self be true" (drama) | `[]` | |
+| "to thine own self be true" (drama, via MCP host) | `[]` | **golden Polonius speech retrieved** (Hamlet 1.3, "Yet here, Laertes…") |
+| "default of quarkus.http.port" (UI) | refused (config chunk rank 6, cut by narrow topK) | **answers** (exact-token sparse match + depth-12 floor) |
+
+**Follow-on gap found by the MCP spot-check and fixed same day:** `search_docs` returned the right
+chunk but its JSON omitted the FTLN, so the host concluded "FTLN isn't indexed" and quoted FTLN
+529 "from external scholarship" (corpus golden: 531) — the exact host-laundering anti-pattern.
+Fix: `search_docs` results now server-hydrate `{play, character, ftln}` for drama chunks
+(`SearchDocsResultTest`).
 
 **Cloud cluster proof (2026-07-08, raw Query API, LLM-free):** a sparse-only RRF query for the
 quote's token hashes against `devrag_drama_1536_h` returns the golden Polonius speech (Hamlet,
 FTLN 531) at rank 2 on the managed cluster — server-side fusion + IDF confirmed working in cloud.
 (Rank 1 was a long Friar Lawrence speech rich in `to/thine/be/true`-style tokens — the sparse
 head-noise from the Finding above, which the dense leg fuses away in the real two-arm query.)
-Full `search_docs`/REST spot-checks pending the Anthropic quota reset (the demo 500 on
-2026-07-08 was the org's monthly usage limit, not the retrieval stack).
+Full `search_docs`/REST spot-checks on the live demo confirmed both fixes (see the before/after
+table above): the drama quote now retrieves its golden speech, and "default of
+`quarkus.http.port`" answers where it previously refused.
 
 ## Trade-offs shipped with D3 (summary — full record in ADR-017 D3)
 

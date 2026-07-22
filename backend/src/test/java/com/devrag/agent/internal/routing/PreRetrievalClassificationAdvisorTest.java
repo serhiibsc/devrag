@@ -11,12 +11,15 @@ import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.MultihopProperties;
+import com.devrag.agent.internal.SubQueryPlan;
 import com.devrag.agent.internal.routing.RoutingDecision.Label;
 import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -42,27 +45,40 @@ class PreRetrievalClassificationAdvisorTest {
     private final QueryClassifier classifier = mock(QueryClassifier.class);
     private final QueryDecomposer decomposer = mock(QueryDecomposer.class);
     private final CorpusRouter corpusRouter = mock(CorpusRouter.class);
+    private final FilterExtractor filterExtractor = mock(FilterExtractor.class);
     private final AdvisorChain chain = mock(AdvisorChain.class);
     // Same-thread executor: supplyAsync runs the supplier inline.
     private final ExecutorService sameThread = new SameThreadExecutorService();
+
+    // Auto mode fires the (speculative) filter extractor; default to "no filter" so tests that
+    // don't
+    // care about the drama filter aren't forced to stub it (per-test stubs override this).
+    @BeforeEach
+    void defaultNoFilter() {
+        when(filterExtractor.extract(anyString())).thenReturn(FilterSpec.none());
+    }
 
     private PreRetrievalClassificationAdvisor advisor(
             boolean routerEnabled, boolean multihopEnabled) {
         // Only the `enabled` flag matters here; the other knobs feed the retriever. Decision logic
         // now lives in PreRetrievalPlanner (Step 3a); the advisor delegates to it — this test stays
         // the behavior-preservation guard over the advisor's observable before()/after() output.
-        var props = new MultihopProperties(multihopEnabled, 5, 10, 60, 4);
+        var props = new MultihopProperties(multihopEnabled, 5, 10, 60, 4, 2);
+        var routing =
+                new RoutingProperties(
+                        new RoutingProperties.Router(
+                                routerEnabled,
+                                new RoutingProperties.TopK(BROAD_TOP_K, SPECIFIC_TOP_K)),
+                        new RoutingProperties.CorpusRouter(true));
         var planner =
                 new PreRetrievalPlanner(
                         classifier,
                         decomposer,
                         corpusRouter,
+                        filterExtractor,
                         sameThread,
                         props,
-                        routerEnabled,
-                        BROAD_TOP_K,
-                        SPECIFIC_TOP_K,
-                        true);
+                        routing);
         return new PreRetrievalClassificationAdvisor(planner);
     }
 
@@ -220,7 +236,71 @@ class PreRetrievalClassificationAdvisorTest {
                                 chain);
 
         verify(corpusRouter, never()).route(anyString());
-        assertThat(out.context()).containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA);
+        verify(filterExtractor, never()).extract(anyString());
+        assertThat(out.context())
+                .containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)
+                .doesNotContainKey(CorpusKeys.CTX_SUB_PLANS);
+    }
+
+    // --- Federated per-sub-query retrieval (auto mode) ---
+
+    @Test
+    void autoCorpus_atomicDrama_pinsCorpusAndInfersFilter() {
+        // Atomic (multi-hop off) auto query that routes to drama: one corpus, its inferred filter.
+        when(corpusRouter.route(anyString())).thenReturn(CorpusIds.DRAMA);
+        when(filterExtractor.extract(anyString())).thenReturn(dramaFilter("HAMLET"));
+
+        var out =
+                advisor(false, false)
+                        .before(
+                                requestWith(
+                                        "what does Hamlet say about death",
+                                        Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.AUTO)),
+                                chain);
+
+        assertThat(out.context())
+                .containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)
+                .containsEntry(CorpusKeys.CTX_FILTER, dramaFilter("HAMLET"))
+                .doesNotContainKey(CorpusKeys.CTX_SUB_PLANS);
+    }
+
+    @Test
+    void autoCorpus_compositional_federatesEachSubQuery() {
+        var whole = "enable CORS in Quarkus and Polonius's advice to Laertes";
+        when(classifier.classify(anyString()))
+                .thenReturn(new RoutingDecision(Label.BROAD, 0.9, "overview"));
+        when(corpusRouter.route(whole)).thenReturn(CorpusIds.QUARKUS); // whole-query fallback route
+        when(corpusRouter.route("enable CORS in Quarkus")).thenReturn(CorpusIds.QUARKUS);
+        when(corpusRouter.route("Polonius's advice to Laertes")).thenReturn(CorpusIds.DRAMA);
+        when(decomposer.decompose(anyString()))
+                .thenReturn(
+                        new Decomposition(
+                                List.of("enable CORS in Quarkus", "Polonius's advice to Laertes"),
+                                "cross-corpus"));
+        when(filterExtractor.extract("Polonius's advice to Laertes"))
+                .thenReturn(dramaFilter("POLONIUS"));
+
+        var out =
+                advisor(true, true)
+                        .before(
+                                requestWith(whole, Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.AUTO)),
+                                chain);
+
+        // Each sub-query carries its own corpus; only the drama sub carries an inferred filter.
+        @SuppressWarnings("unchecked")
+        var plans = (List<SubQueryPlan>) out.context().get(CorpusKeys.CTX_SUB_PLANS);
+        assertThat(plans)
+                .extracting(SubQueryPlan::text)
+                .containsExactly("enable CORS in Quarkus", "Polonius's advice to Laertes");
+        assertThat(plans)
+                .extracting(SubQueryPlan::corpusId)
+                .containsExactly(CorpusIds.QUARKUS, CorpusIds.DRAMA);
+        assertThat(plans.get(0).filter().isEmpty()).isTrue(); // Quarkus sub: no drama filter
+        assertThat(plans.get(1).filter()).isEqualTo(dramaFilter("POLONIUS"));
+    }
+
+    private static FilterSpec dramaFilter(String character) {
+        return new FilterSpec(List.of(character), null, null, null);
     }
 
     // --- Fail-safe branches ---

@@ -10,7 +10,6 @@ import com.devrag.common.sparse.SparseVectorEncoder;
 import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
-import io.qdrant.client.ConditionFactory;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QueryFactory;
 import io.qdrant.client.WithPayloadSelectorFactory;
@@ -31,8 +30,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.filter.Filter;
-import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -79,7 +76,7 @@ class QdrantRetrievalService implements RetrievalService {
                 MDC.get(CORRELATION_ID));
 
         var builder = SearchRequest.builder().query(query).topK(topK).similarityThreshold(minScore);
-        var expression = toExpression(filter);
+        var expression = QdrantFilters.toExpression(filter);
         if (expression != null) {
             builder.filterExpression(expression);
         }
@@ -87,9 +84,8 @@ class QdrantRetrievalService implements RetrievalService {
         var store = corpusVectorStores.forCorpus(corpusId);
         var docs = store.similaritySearch(builder.build());
 
-        // Auto-relax: a filtered search that comes back empty (an over-narrow speaker filter, or a
-        // follow-up that doesn't fit the pinned speaker) retries once UNFILTERED — the filter is a
-        // precision aid, not a hard gate, so it never starves an answer (ADR-017 D12.3).
+        // Auto-relax: an empty filtered search retries once UNFILTERED — the filter is a precision
+        // aid, not a hard gate, so it never starves an answer.
         if (docs.isEmpty() && !filter.isEmpty()) {
             log.debug(
                     "filtered retrieval empty (corpus={}) — relaxing to unfiltered; correlationId={}",
@@ -120,12 +116,10 @@ class QdrantRetrievalService implements RetrievalService {
     }
 
     /**
-     * Hybrid path (ADR-017 D3): dense + sparse prefetch over the corpus's {@code _h} collection,
-     * fused server-side with RRF in one Query API call. The {@code minScore} floor deliberately
-     * does NOT apply — RRF scores are rank-based ordinals, not cosine similarities in [0,1], so a
-     * cosine-calibrated threshold is meaningless here; top-K is the only cut. (That drop is the
-     * direct fix for {@code search_docs} returning {@code []} on exact-quote queries.) The filter
-     * applies to EACH prefetch leg, and the dense-path auto-relax semantics carry over.
+     * Hybrid path: dense + sparse prefetch over the corpus's {@code _h} collection, fused
+     * server-side with RRF in one Query API call. The {@code minScore} floor does NOT apply — RRF
+     * scores are rank-based ordinals, not cosine [0,1] (top-K is the only cut). The filter applies
+     * to EACH prefetch leg; the dense-path auto-relax carries over.
      */
     private List<RetrievedChunk> retrieveHybrid(
             String query, int requestedTopK, String corpusId, FilterSpec filter) {
@@ -143,7 +137,15 @@ class QdrantRetrievalService implements RetrievalService {
         int topK = hybridProperties.effectiveTopK(requestedTopK);
         var collection =
                 hybridCollections.computeIfAbsent(
-                        corpusId, id -> CollectionNaming.hybrid(id, model.dimensions()));
+                        corpusId,
+                        id -> {
+                            var name = CollectionNaming.hybrid(id, model.dimensions());
+                            // Self-heal: the hybrid serve path never ran the ingest bootstrap, so a
+                            // FilterSpec axis added post-ingest has no payload index (strict-mode
+                            // Qdrant would reject the filter); ensure them here, once per corpus.
+                            HybridSchema.ensureFilterIndexes(client, name);
+                            return name;
+                        });
         log.debug(
                 "Retrieving hybrid query='{}' topK={} (requested {}) corpus={} collection={}"
                         + " filtered={} correlationId={}",
@@ -157,7 +159,7 @@ class QdrantRetrievalService implements RetrievalService {
 
         var dense = toFloatList(model.embed(query));
         var sparse = SparseVectorEncoder.encode(query);
-        var qdrantFilter = toQdrantFilter(filter);
+        var qdrantFilter = QdrantFilters.toQdrantFilter(filter);
 
         var points =
                 execute(
@@ -196,10 +198,10 @@ class QdrantRetrievalService implements RetrievalService {
     }
 
     /**
-     * One hybrid query: a prefetch per vector arm (each independently filtered and capped at {@code
-     * prefetchLimit}), fused by server-side RRF, top-K only — no score threshold (RRF scores aren't
-     * cosine). App-side {@code RrfFuser} still fuses ACROSS multi-hop sub-queries; this fuses
-     * WITHIN one call — they stack.
+     * One hybrid query: a prefetch per vector arm (independently filtered, capped at {@code
+     * prefetchLimit}), fused by server-side RRF, top-K only — no score threshold (RRF isn't
+     * cosine). This fuses WITHIN one call; {@code RrfFuser} fuses ACROSS multi-hop sub-queries —
+     * they stack.
      */
     static QueryPoints queryPoints(
             String collection,
@@ -230,32 +232,6 @@ class QdrantRetrievalService implements RetrievalService {
                 .setLimit(topK)
                 .setWithPayload(WithPayloadSelectorFactory.enable(true))
                 .build();
-    }
-
-    /**
-     * Raw Qdrant filter from the spec — same semantics as the dense path's {@link #toExpression}:
-     * {@code character} matches ANY listed speaker, scalar keys are exact keyword matches, all
-     * AND-combined. {@code null} when empty so the query runs unfiltered.
-     */
-    static Common.@Nullable Filter toQdrantFilter(FilterSpec filter) {
-        if (filter.isEmpty()) {
-            return null;
-        }
-        var builder = Common.Filter.newBuilder();
-        if (!filter.characters().isEmpty()) {
-            builder.addMust(ConditionFactory.matchKeywords("character", filter.characters()));
-        }
-        addMustEq(builder, "act", filter.act());
-        addMustEq(builder, "scene", filter.scene());
-        addMustEq(builder, "sensitivity", filter.sensitivity());
-        return builder.build();
-    }
-
-    private static void addMustEq(
-            Common.Filter.Builder builder, String key, @Nullable String value) {
-        if (value != null) {
-            builder.addMust(ConditionFactory.matchKeyword(key, value));
-        }
     }
 
     /**
@@ -292,37 +268,5 @@ class QdrantRetrievalService implements RetrievalService {
             list.add(component);
         }
         return list;
-    }
-
-    /**
-     * Builds a Qdrant payload filter from the spec, AND-combining each present exact-match key
-     * (String EQ → Qdrant {@code matchKeyword}). Returns {@code null} when the spec is empty so the
-     * search runs unfiltered.
-     */
-    private static Filter.@Nullable Expression toExpression(FilterSpec filter) {
-        if (filter.isEmpty()) {
-            return null;
-        }
-        var fb = new FilterExpressionBuilder();
-        var ops = new ArrayList<FilterExpressionBuilder.Op>();
-        if (!filter.characters().isEmpty()) {
-            // Match-any over the speakers (Qdrant MatchAny) so a named-character exchange retrieves
-            // every participant's lines; a single-element list behaves like an exact match.
-            ops.add(fb.in("character", filter.characters().toArray()));
-        }
-        addEq(fb, ops, "act", filter.act());
-        addEq(fb, ops, "scene", filter.scene());
-        addEq(fb, ops, "sensitivity", filter.sensitivity());
-        return ops.stream().reduce(fb::and).orElseThrow().build();
-    }
-
-    private static void addEq(
-            FilterExpressionBuilder fb,
-            List<FilterExpressionBuilder.Op> ops,
-            String key,
-            @Nullable String value) {
-        if (value != null) {
-            ops.add(fb.eq(key, value));
-        }
     }
 }

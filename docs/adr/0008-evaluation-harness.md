@@ -34,7 +34,7 @@ The ablation matrix reuses the existing config switches — each cell is the *sa
 No new branches in the production pipeline; the harness only flips configuration and re-runs.
 
 ### D9.4 — Output: results markdown + narrative
-Each run writes `docs/experiments/results-<date>.md`: a metrics table per variant + a short "what I found" narrative. The date is part of the filename and is **passed in, not generated** (the harness must be reproducible; runtime clock reads are avoided per the same reproducibility discipline used elsewhere).
+Each run writes `docs/experiments/results-<date>.md`: a metrics table per variant + a short "what I found" narrative. The date is part of the filename and is **passed in, not generated** — for reproducibility, the harness avoids runtime clock reads, the same discipline used elsewhere.
 
 ### D10.1 — Native Spring AI evaluators, no external frameworks
 Answer-quality scoring uses Spring AI's native evaluators:

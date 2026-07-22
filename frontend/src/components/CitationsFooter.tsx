@@ -1,13 +1,24 @@
+import { corpusLabels } from '../lib/corpus'
 import type { Citation } from '../lib/types'
 
-export function CitationsFooter({ citations }: { readonly citations: Citation[] }) {
+// `usedCorpora` (auto mode only) rides the heading — "Sources: Shakespeare, Quarkus" — rather than
+// a second line above the list. Never shown on a refusal: no citations → the footer renders nothing.
+export function CitationsFooter({
+  citations,
+  usedCorpora,
+}: {
+  readonly citations: Citation[]
+  readonly usedCorpora?: string[]
+}) {
   if (citations.length === 0) {
     return null
   }
+  const hasCorpora = usedCorpora != null && usedCorpora.length > 0
   return (
     <div className="mt-3 border-t border-slate-200 pt-3">
-      <p className="mb-2 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+      <p className="mb-2 text-[11px] font-semibold tracking-wide text-slate-400">
         Sources
+        {hasCorpora && <span className="text-slate-500">: {corpusLabels(usedCorpora)}</span>}
       </p>
       <ul className="space-y-2">
         {citations.map((c) => (

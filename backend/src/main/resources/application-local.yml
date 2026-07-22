@@ -5,25 +5,22 @@ spring:
     ollama:
       base-url: http://localhost:11434
       embedding:
-        # bge-m3 (1024d, 8192-token context, multilingual) — a large retrieval-quality upgrade over
-        # the previous all-minilm (384d, ~256-token cap). Local Ollama, so embedding stays free and
-        # data never leaves the machine. Requires `ollama pull bge-m3` (see #24 runbook).
+        # bge-m3 (1024d, 8192-token context) — a large upgrade over all-minilm (384d, ~256-token
+        # cap). Local Ollama, so embedding is free and data stays local. Requires `ollama pull bge-m3`.
         model: bge-m3
     vectorstore:
       qdrant:
         host: localhost
         port: 6334
-        # New collection: the dim suffix (1024) is asserted by EmbedDimGuard against the model's
-        # reported dimension at boot. The old devrag_bge_384 collection can be dropped after cutover.
+        # dim suffix (1024) is asserted by EmbedDimGuard against the model's reported dimension.
         collection-name: devrag_bge_m3_1024
         use-tls: false
         initialize-schema: true
   kafka:
     bootstrap-servers: localhost:19092
 
-# bge-m3's 8192-token window lets us use far larger, more coherent chunks than all-minilm's ~256 cap
-# allowed (which forced chunk-size: 128). 512 tiktoken tokens sits comfortably under 8192 even with
-# WordPiece/tiktoken counting drift — raise toward 800 later only if a re-ingest stays 0-skipped.
+# bge-m3's 8192-token window allows far larger chunks than all-minilm's ~256 cap. 512 sits well
+# under 8192; raise toward 800 only if a re-ingest stays 0-skipped.
 ingest:
   chunk-size: 512
 

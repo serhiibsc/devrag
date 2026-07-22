@@ -10,7 +10,7 @@ _Consolidates ADR-003 (embedding-provider) + ADR-007 (vectorstore-abstraction) +
 
 **Decision.**
 - **Primary (cloud profile):** OpenAI `text-embedding-3-small` (1536 dimensions) — hosted, fast, ~$0.02/1M tokens.
-- **Local (local profile):** Ollama `all-minilm` (384 dimensions, sentence-transformers/all-MiniLM-L6-v2) — zero API cost, runs in Docker; officially in Ollama's library, so `docker compose up -d` auto-pulls via `ollama-init`. (Originally `bge-small-en-v1.5`, but that identifier is HuggingFace-only and hangs `ollama pull` — swapped to `all-minilm` at the same 384d so the collection stays compatible.)
+- **Local (local profile):** Ollama `all-minilm` (384 dimensions, sentence-transformers/all-MiniLM-L6-v2) — zero API cost, runs in Docker; officially in Ollama's library, so `docker compose up -d` auto-pulls via `ollama-init`. (Originally `bge-small-en-v1.5`, but that identifier is HuggingFace-only and hangs `ollama pull`; swapped to `all-minilm` at the same 384d, keeping the collection compatible.)
 
 Domain code references only `org.springframework.ai.embedding.EmbeddingModel` — never the concrete `OpenAiEmbeddingModel` or `OllamaEmbeddingModel`. Spring profile activates the right auto-configuration bean.
 

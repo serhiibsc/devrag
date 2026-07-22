@@ -51,7 +51,7 @@ class QdrantRetrievalServiceHybridTest {
     @Test
     void appliesFilterToBothPrefetchLegs() {
         var sparse = SparseVectorEncoder.encode("frailty thy name is woman");
-        var filter = QdrantRetrievalService.toQdrantFilter(CHARACTER_FILTER);
+        var filter = QdrantFilters.toQdrantFilter(CHARACTER_FILTER);
 
         var query =
                 QdrantRetrievalService.queryPoints(
@@ -59,25 +59,5 @@ class QdrantRetrievalServiceHybridTest {
 
         assertThat(query.getPrefetch(0).getFilter()).isEqualTo(filter);
         assertThat(query.getPrefetch(1).getFilter()).isEqualTo(filter);
-    }
-
-    @Test
-    void filterMatchesAnyCharacterAndExactScalars() {
-        var filter = QdrantRetrievalService.toQdrantFilter(CHARACTER_FILTER);
-
-        assertThat(filter).isNotNull();
-        assertThat(filter.getMustCount()).isEqualTo(2);
-        var characters = filter.getMust(0).getField();
-        assertThat(characters.getKey()).isEqualTo("character");
-        assertThat(characters.getMatch().getKeywords().getStringsList())
-                .containsExactly("POLONIUS", "HAMLET");
-        var act = filter.getMust(1).getField();
-        assertThat(act.getKey()).isEqualTo("act");
-        assertThat(act.getMatch().getKeyword()).isEqualTo("1");
-    }
-
-    @Test
-    void emptyFilterSpecYieldsNullFilter() {
-        assertThat(QdrantRetrievalService.toQdrantFilter(FilterSpec.none())).isNull();
     }
 }

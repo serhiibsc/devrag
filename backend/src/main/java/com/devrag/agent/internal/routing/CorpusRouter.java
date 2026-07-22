@@ -15,9 +15,9 @@ import org.springframework.stereotype.Service;
 
 /**
  * Maps a query to a corpus id via a Haiku call (the {@code @Qualifier("classifier")} bean) — the
- * "auto" mode of the corpus selector and the demo-able kernel of federated retrieval (ADR-017).
- * Mirrors {@link QueryClassifier}: structured output, prompt rendered once, never throws. Any parse
- * failure or an id outside {@link #ROUTABLE} fails safe to {@link CorpusIds#DEFAULT}.
+ * "auto" mode of the corpus selector and the demo-able kernel of federated retrieval. Mirrors
+ * {@link QueryClassifier}: structured output, prompt rendered once, never throws. Any parse failure
+ * or an id outside {@link #ROUTABLE} fails safe to {@link CorpusIds#DEFAULT}.
  */
 @Slf4j
 @Service

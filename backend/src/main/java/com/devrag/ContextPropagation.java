@@ -12,13 +12,10 @@ import reactor.core.publisher.Hooks;
 
 /**
  * Bridges request-scoped MDC keys across Reactor thread boundaries. Invoked from {@code
- * DevRagApplication.main} <em>before</em> {@code SpringApplication.run}: the registration is a
- * JVM-global Reactor switch that must take effect before any scheduler processes a signal (e.g. RAA
- * running {@code DocumentRetriever} on its {@code ai-advisor-N} TaskExecutor, where {@code
- * MDC.get(CORRELATION_ID)} would otherwise be null), so it cannot wait for context refresh.
- *
- * <p>Extracted from {@code main()} to keep the application entry point free of this infrastructure
- * plumbing while preserving the pre-{@code run()} timing.
+ * DevRagApplication.main} <em>before</em> {@code SpringApplication.run}: it's a JVM-global Reactor
+ * switch that must take effect before any scheduler processes a signal (e.g. RAA's {@code
+ * DocumentRetriever} on its {@code ai-advisor-N} executor, where {@code MDC.get(CORRELATION_ID)}
+ * would otherwise be null), so it can't wait for context refresh.
  */
 final class ContextPropagation {
 

@@ -4,37 +4,30 @@ import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.MultihopProperties;
+import com.devrag.agent.internal.SubQueryPlan;
 import com.devrag.agent.internal.routing.RoutingDecision.Label;
 import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.ai.rag.Query;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
  * Pure pre-retrieval decision logic, shared by the REST/MCP advisor path and the eval harness.
- * {@link #plan(Query)} resolves routing ({@code topK}) and multi-hop decomposition ({@code
- * subQueries}) and returns them as context entries — it writes nothing to a request or MDC, so it
- * is path-agnostic. Callers merge the map into the context the retriever reads (advisor → {@code
- * ChatClientRequest}, harness → {@code Query}).
- *
- * <p>Router and decomposer are independent Haiku calls fired in parallel on {@code
- * multihopExecutor} and joined. The decomposer always runs when multi-hop is enabled (not coupled
- * to the router's verdict); {@code multihop.enabled} is set true only when it yields &gt;1
- * sub-query.
- *
- * <p>Routing precedence: router disabled → {@code source=default}; caller-supplied {@code topK} →
- * {@code source=explicit}, skip classify (decomposer still runs); else classify → {@code
- * source=router}. Fail-safe: router throws → SPECIFIC default topK; decomposer throws → multi-hop
- * off for the request.
+ * {@link #plan(Query)} resolves routing ({@code topK}), multi-hop decomposition, and (in auto mode)
+ * the corpus + filter, returning them as context entries — it writes nothing to a request or MDC,
+ * so it is path-agnostic. Router, decomposer, corpus-router and filter-extractor run as independent
+ * Haiku calls fired in parallel on {@code multihopExecutor} and joined; each is individually
+ * fail-safe, so a blip falls back to its default rather than failing the request.
  */
 @Slf4j
 @Component
@@ -43,6 +36,7 @@ public class PreRetrievalPlanner {
     private final QueryClassifier classifier;
     private final QueryDecomposer decomposer;
     private final CorpusRouter corpusRouter;
+    private final FilterExtractor filterExtractor;
     private final ExecutorService multihopExecutor;
     private final boolean routerEnabled;
     private final boolean multihopEnabled;
@@ -54,21 +48,20 @@ public class PreRetrievalPlanner {
             QueryClassifier classifier,
             QueryDecomposer decomposer,
             CorpusRouter corpusRouter,
+            FilterExtractor filterExtractor,
             ExecutorService multihopExecutor,
             MultihopProperties multihopProps,
-            @Value("${app.rag.router.enabled:true}") boolean routerEnabled,
-            @Value("${app.rag.router.top-k.broad:10}") int broadTopK,
-            @Value("${app.rag.router.top-k.specific:3}") int specificTopK,
-            @Value("${app.rag.corpus-router.enabled:true}") boolean corpusRouterEnabled) {
+            RoutingProperties routingProps) {
         this.classifier = classifier;
         this.decomposer = decomposer;
         this.corpusRouter = corpusRouter;
+        this.filterExtractor = filterExtractor;
         this.multihopExecutor = multihopExecutor;
-        this.routerEnabled = routerEnabled;
         this.multihopEnabled = multihopProps.enabled();
-        this.corpusRouterEnabled = corpusRouterEnabled;
-        this.broadTopK = broadTopK;
-        this.specificTopK = specificTopK;
+        this.routerEnabled = routingProps.router().enabled();
+        this.broadTopK = routingProps.router().topK().broad();
+        this.specificTopK = routingProps.router().topK().specific();
+        this.corpusRouterEnabled = routingProps.corpusRouter().enabled();
     }
 
     /** Context entries to merge into the retriever-visible context; never mutates {@code query}. */
@@ -79,40 +72,52 @@ public class PreRetrievalPlanner {
         boolean willClassifyRoute = routerEnabled && !explicitTopK;
 
         // Corpus routing fires only when the caller explicitly opted into "auto" (a pinned corpus
-        // or
-        // none costs no extra LLM call), keeping the default Quarkus path unchanged.
+        // or none costs no extra LLM call), keeping the default Quarkus path unchanged.
         var requestedCorpus = corpusOf(query.context());
-        boolean routeCorpus =
-                corpusRouterEnabled && CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus);
+        boolean auto = corpusRouterEnabled && CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus);
 
-        // Independent Haiku calls in parallel on virtual threads; each future is null when its
-        // branch is not needed this request, so the join below is a no-op for it.
-        CompletableFuture<RoutingDecision> routeFuture =
-                willClassifyRoute
-                        ? CompletableFuture.supplyAsync(() -> classify(text), multihopExecutor)
-                        : null;
-        CompletableFuture<Decomposition> decomposeFuture =
-                multihopEnabled
-                        ? CompletableFuture.supplyAsync(() -> decompose(text), multihopExecutor)
-                        : null;
-        CompletableFuture<String> corpusFuture =
-                routeCorpus
-                        ? CompletableFuture.supplyAsync(() -> routeCorpus(text), multihopExecutor)
-                        : null;
-
-        CompletableFuture<?>[] pending =
-                Stream.of(routeFuture, decomposeFuture, corpusFuture)
-                        .filter(Objects::nonNull)
-                        .toArray(CompletableFuture<?>[]::new);
+        var futures = fireWaves(text, willClassifyRoute, auto);
+        var pending = futures.pending();
         if (pending.length > 0) {
             CompletableFuture.allOf(pending).join();
         }
 
         var plan = new HashMap<String, Object>();
-        planRouting(plan, explicitTopK, routeFuture);
-        planMultihop(plan, decomposeFuture);
-        planCorpus(plan, requestedCorpus, corpusFuture);
+        planRouting(plan, explicitTopK, futures.route());
+        planMultihop(plan, futures.decompose());
+        planCorpus(plan, text, auto, requestedCorpus, futures);
         return plan;
+    }
+
+    /**
+     * Wave 1: independent Haiku calls in parallel on virtual threads; each future is null when its
+     * branch is not needed. The whole-query corpus + filter are resolved speculatively in auto mode
+     * so the common atomic path stays a single wave (see {@link #planCorpus}).
+     */
+    private PlanFutures fireWaves(String text, boolean willClassifyRoute, boolean auto) {
+        return new PlanFutures(
+                willClassifyRoute ? async(() -> classify(text)) : null,
+                multihopEnabled ? async(() -> decompose(text)) : null,
+                auto ? async(() -> routeCorpus(text)) : null,
+                auto ? async(() -> extractFilter(text)) : null);
+    }
+
+    /** The four speculative wave-1 futures; any is null when its branch is not needed. */
+    private record PlanFutures(
+            @Nullable CompletableFuture<RoutingDecision> route,
+            @Nullable CompletableFuture<Decomposition> decompose,
+            @Nullable CompletableFuture<String> corpus,
+            @Nullable CompletableFuture<FilterSpec> filter) {
+
+        CompletableFuture<?>[] pending() {
+            return Stream.of(route, decompose, corpus, filter)
+                    .filter(Objects::nonNull)
+                    .toArray(CompletableFuture<?>[]::new);
+        }
+    }
+
+    private <T> CompletableFuture<T> async(Supplier<T> task) {
+        return CompletableFuture.supplyAsync(task, multihopExecutor);
     }
 
     private static @Nullable String corpusOf(Map<String, Object> context) {
@@ -120,20 +125,74 @@ public class PreRetrievalPlanner {
     }
 
     /**
-     * Resolves the {@code "auto"} corpus sentinel to a concrete id. A pinned corpus (or none) is
-     * left untouched — the advisor already carries it, or the retriever defaults. When {@code
-     * "auto"} was requested but corpus routing is disabled, it resolves to the default so the
-     * retriever never sees the sentinel.
+     * Resolves the corpus (and, in auto mode, the drama filter and federated per-sub-query plans).
+     *
+     * <ul>
+     *   <li><b>Not auto</b> — a pinned corpus is left as the advisor wrote it; a stale {@code
+     *       "auto"} with corpus routing disabled resolves to the default so the retriever never
+     *       sees the sentinel. No chip.
+     *   <li><b>Auto + atomic</b> (one sub-query) — the whole query routes to one corpus (fast path,
+     *       no per-sub calls); a drama corpus also carries the speculatively-inferred filter.
+     *   <li><b>Auto + compositional</b> (&gt;1 sub-query) — each sub-query routes to its own corpus
+     *       and (for drama) gets its own inferred filter → {@code CTX_SUB_PLANS}; {@code
+     *       CTX_CORPUS} is set to the whole-query route as a concrete fallback so {@code "auto"}
+     *       never leaks.
+     * </ul>
+     *
+     * <p>The "Sources" chip is derived downstream from the {@link CorpusKeys#DOC_CORPUS} stamp on
+     * the retrieved documents (auto mode only), not written here — the routed set isn't the same as
+     * the corpora that actually returned grounding chunks, and doc metadata reaches the streaming
+     * path where the advisor context does not.
      */
     private void planCorpus(
             Map<String, Object> plan,
+            String text,
+            boolean auto,
             @Nullable String requestedCorpus,
-            @Nullable CompletableFuture<String> corpusFuture) {
-        if (corpusFuture != null) {
-            plan.put(CorpusKeys.CTX_CORPUS, corpusFuture.join());
-        } else if (CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus)) {
-            plan.put(CorpusKeys.CTX_CORPUS, CorpusIds.DEFAULT);
+            PlanFutures futures) {
+        if (!auto) {
+            if (CorpusIds.AUTO.equalsIgnoreCase(requestedCorpus)) {
+                plan.put(CorpusKeys.CTX_CORPUS, CorpusIds.DEFAULT);
+            }
+            return;
         }
+
+        var wholeCorpus = Objects.requireNonNull(futures.corpus()).join();
+        var decomposeFuture = futures.decompose();
+        var subQueries =
+                decomposeFuture != null ? decomposeFuture.join().subQueries() : List.of(text);
+
+        // A concrete corpus so the retriever never sees the "auto" sentinel.
+        plan.put(CorpusKeys.CTX_CORPUS, wholeCorpus);
+
+        if (subQueries.size() <= 1) {
+            var filterFuture = futures.filter();
+            FilterSpec filter =
+                    CorpusIds.DRAMA.equalsIgnoreCase(wholeCorpus) && filterFuture != null
+                            ? filterFuture.join()
+                            : FilterSpec.none();
+            if (!filter.isEmpty()) {
+                plan.put(CorpusKeys.CTX_FILTER, filter);
+            }
+            return;
+        }
+
+        plan.put(CorpusKeys.CTX_SUB_PLANS, federate(subQueries));
+    }
+
+    /** Routes + infers a filter for each sub-query concurrently → one plan per sub-query. */
+    private List<SubQueryPlan> federate(List<String> subQueries) {
+        var futures = subQueries.stream().map(sub -> async(() -> planSub(sub))).toList();
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+        return futures.stream().map(CompletableFuture::join).toList();
+    }
+
+    /** One sub-query's plan: its corpus, plus an inferred filter only when it routed to drama. */
+    private SubQueryPlan planSub(String sub) {
+        var corpus = routeCorpus(sub);
+        var filter =
+                CorpusIds.DRAMA.equalsIgnoreCase(corpus) ? extractFilter(sub) : FilterSpec.none();
+        return new SubQueryPlan(sub, corpus, filter);
     }
 
     /** Corpus-router fail-safe: a blip falls back to the default corpus. */
@@ -146,6 +205,16 @@ public class PreRetrievalPlanner {
                     query,
                     e.getMessage());
             return CorpusIds.DEFAULT;
+        }
+    }
+
+    /** Filter-extractor fail-safe: a blip infers no filter (retrieval is never starved). */
+    private FilterSpec extractFilter(String query) {
+        try {
+            return filterExtractor.extract(query);
+        } catch (RuntimeException e) {
+            log.warn("filter-extract-failed query='{}' err={}; no filter", query, e.getMessage());
+            return FilterSpec.none();
         }
     }
 
@@ -195,7 +264,7 @@ public class PreRetrievalPlanner {
         log.debug("multihop decision enabled={} subQueries={}", enabled, subQueries.size());
     }
 
-    /** Router fail-safe: a classifier blip falls back to Day-5 default (SPECIFIC topK). */
+    /** Router fail-safe: a classifier blip falls back to the SPECIFIC default topK. */
     private RoutingDecision classify(String query) {
         try {
             return classifier.classify(query);

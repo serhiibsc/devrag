@@ -118,8 +118,8 @@ class CitationHydratorTest {
                                 .build());
         var citations = hydrator.hydrate(List.of(1), docs, NO_ANSWER);
 
-        assertThat(citations.get(0).snippet()).hasSize(215); // 200 + "... (truncated)"
-        assertThat(citations.get(0).snippet()).endsWith("... (truncated)");
+        assertThat(citations.get(0).snippet()).hasSize(200 + "… (truncated)".length()); // = 213
+        assertThat(citations.get(0).snippet()).endsWith("… (truncated)");
     }
 
     @Test

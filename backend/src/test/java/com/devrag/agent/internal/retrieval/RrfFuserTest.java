@@ -132,4 +132,54 @@ class RrfFuserTest {
         assertThat(fused.get(0).getScore()).isEqualTo(0.42);
         assertThat(fused.get(0).getMetadata()).containsKey(RrfFuser.RRF_SCORE_METADATA_KEY);
     }
+
+    // --- Fairness floor (cross-corpus federation) ---
+
+    @Test
+    void fuse_minPerListZero_equalsPlainTopCapFusion() {
+        var lists = List.of(List.of(doc("a"), doc("b")), List.of(doc("b"), doc("c")));
+
+        var withZero = fuser.fuse(lists, K, 10, 0).stream().map(Document::getId).toList();
+        var plain = fuser.fuse(lists, K, 10).stream().map(Document::getId).toList();
+
+        assertThat(withZero).isEqualTo(plain);
+    }
+
+    @Test
+    void fuse_minPerList_reservesMinorityListWhenMajorityWouldStarveIt() {
+        // Two identical "majority" lists make a1..a4 accumulate (2× each), outscoring the minority
+        // list's rank-1 — so a plain top-cap fusion fills every slot with majority docs.
+        var majorityA = List.of(doc("a1"), doc("a2"), doc("a3"), doc("a4"));
+        var majorityB = List.of(doc("a1"), doc("a2"), doc("a3"), doc("a4"));
+        var minority = List.of(doc("c1"), doc("c2"));
+        var lists = List.of(majorityA, majorityB, minority);
+
+        var noFloor = fuser.fuse(lists, K, 4, 0);
+        assertThat(noFloor).extracting(Document::getId).doesNotContain("c1", "c2");
+
+        var floored = fuser.fuse(lists, K, 4, 1);
+        assertThat(floored)
+                .extracting(Document::getId)
+                .contains("c1"); // minority guaranteed a slot
+        assertThat(floored).hasSize(4); // reserved WITHIN the cap — no bloat
+    }
+
+    @Test
+    void fuse_minPerList_roundRobinDegradesWithinCap() {
+        // 5 disjoint single-doc lists, cap 3, floor 2 → 10 reservations wanted, only 3 slots. The
+        // round-robin gives each list its 1st pick before any 2nd, so coverage spreads until the
+        // cap.
+        var lists =
+                List.of(
+                        List.of(doc("a")),
+                        List.of(doc("b")),
+                        List.of(doc("c")),
+                        List.of(doc("d")),
+                        List.of(doc("e")));
+
+        var fused = fuser.fuse(lists, K, 3, 2);
+
+        assertThat(fused).hasSize(3);
+        assertThat(fused).extracting(Document::getId).containsExactlyInAnyOrder("a", "b", "c");
+    }
 }

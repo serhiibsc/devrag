@@ -7,11 +7,9 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
- * Loads {@code docs/eval/shakespeare.yaml} (ADR-017 §C) and locates the committed repo artifacts
- * the Shakespeare eval reads ({@code data/folger}, the golden set) by walking up from the working
- * directory — both the CI golden-set guard and the {@code @Tag("eval")} harness run from {@code
- * backend/}. Jackson 3 ({@code tools.jackson}) YAML; {@code readValue} throws an unchecked
- * exception.
+ * Loads {@code docs/eval/shakespeare.yaml} and locates committed repo artifacts ({@code
+ * data/folger}, the golden set) by walking up from the working directory (both the CI guard and the
+ * {@code @Tag("eval")} harness run from {@code backend/}). Jackson 3 YAML, unchecked.
  */
 public final class ShakespeareGoldenSet {
 

@@ -19,11 +19,9 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
- * Folger Shakespeare drama loader — {@code CorpusSource} impl #2 (ADR-017 D12.6), validating the
- * D8.1 seam against a genuinely different source format (committed TEI XML vs Quarkus AsciiDoc).
+ * Folger Shakespeare drama loader ({@code CorpusSource} impl #2, {@code corpusId() = "drama"}).
  * Reads every {@code .xml} play under {@code ingest.drama.dir} (default {@code data/folger}) and
- * parses each via {@link FolgerTeiParser} into one {@link RawCorpusDocument} per speech. {@code
- * corpusId() = "drama"}.
+ * parses each via {@link FolgerTeiParser} into one {@link RawCorpusDocument} per speech.
  */
 @Slf4j
 @Component
@@ -77,12 +75,10 @@ class FolgerXmlCorpusSource implements CorpusSource {
     }
 
     /**
-     * Loads the optional {@code descriptions.yaml} editorial blurbs (author / play / character) so
-     * grounded "who is X" / "what is &lt;play&gt; about" questions have something to cite — the
-     * primary-text speeches are unchanged. A character blurb is tagged with the (uppercased)
-     * speaker name so a character-filtered query still retrieves it; author/play blurbs carry no
-     * character and are found semantically. Absent or unparseable → no blurbs (the speeches stand
-     * alone).
+     * Optional {@code descriptions.yaml} editorial blurbs (author / play / character) so grounded
+     * "who is X" / "what is &lt;play&gt; about" questions have something to cite. A character blurb
+     * is tagged with the uppercased speaker so a character-filtered query still finds it.
+     * Absent/unparseable → none.
      */
     private List<RawCorpusDocument> loadDescriptions(Path dir) {
         var file = dir.resolve("descriptions.yaml");
@@ -136,9 +132,8 @@ class FolgerXmlCorpusSource implements CorpusSource {
     }
 
     /**
-     * Resolves {@code dramaDir} against the working directory, walking up to find it when relative
-     * (a produce run may start from the repo root or {@code backend/}); mirrors the eval harness's
-     * golden-set lookup.
+     * Resolves {@code dramaDir}, walking up parent dirs when relative (a produce run may start from
+     * the repo root or {@code backend/}).
      */
     private Path resolveDir() {
         if (Files.isDirectory(dramaDir)) {

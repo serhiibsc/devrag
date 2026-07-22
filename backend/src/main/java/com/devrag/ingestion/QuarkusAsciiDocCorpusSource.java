@@ -15,13 +15,10 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Impl #1 of {@link CorpusSource}: the Quarkus AsciiDoc head. Wraps the existing {@code
- * QuarkusDocsCloner → CorpusFilter → AsciiDocLoader} chain behind {@link #load()}, mapping each
- * {@link LoadedDoc} to a {@link RawCorpusDocument} with source-level metadata. The Quarkus corpus
- * is uniformly {@code sensitivity=low}.
- *
- * <p>Fatal failures (clone/filter) abort the load; an individual unparseable file is skipped with a
- * warning, mirroring the prior per-file tolerance.
+ * {@code CorpusSource} impl #1: the Quarkus AsciiDoc head. Runs the {@code QuarkusDocsCloner →
+ * CorpusFilter → AsciiDocLoader} chain, mapping each {@link LoadedDoc} to a {@link
+ * RawCorpusDocument} ({@code sensitivity=low}). Clone/filter failures abort; an unparseable file is
+ * skipped with a warning.
  */
 @Slf4j
 @Component
@@ -82,9 +79,7 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
             }
         }
 
-        // Merge the config reference (property→default tables from quarkus.io) into the SAME
-        // corpus, so "what's the default of quarkus.http.port?" is answerable + cited (the
-        // config-default gap).
+        // Merge the config-reference tables into the same corpus (the config-default gap).
         docs.addAll(configDocs.load());
 
         log.info("Quarkus corpus loaded: {} docs, {} skipped", docs.size(), skipped);
@@ -100,8 +95,6 @@ public class QuarkusAsciiDocCorpusSource implements CorpusSource {
         meta.put("quarkus_ref", props.ref());
         meta.put("sensitivity", "low");
 
-        // sections (when present) drive section-aware chunking: the Chunker overrides each chunk's
-        // source to source#<anchor> while keeping file_path = the .adoc file (eval-safe).
         return new RawCorpusDocument(doc.text(), Map.copyOf(meta), doc.sections());
     }
 }

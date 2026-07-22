@@ -1,11 +1,10 @@
 # MCP stdio transport profile (Claude Desktop subprocess).
 # Compose with an environment profile, e.g. --spring.profiles.active=local,mcp-stdio
-# Invariant #17: stdout is reserved for JSON-RPC framing — banner off, web server off,
-# all logging routed to stderr (see logback-spring.xml <springProfile name="mcp-stdio">).
+# stdout is reserved for JSON-RPC framing — banner off, web server off, logging → stderr
+# (see logback-spring.xml).
 spring:
   main:
-    # No servlet container: stdio is the only transport. This also prevents the
-    # webmvc streamable transport bean from being created.
+    # No servlet container: stdio is the only transport (also skips the webmvc streamable bean).
     web-application-type: none
     # Any banner bytes on stdout would corrupt the JSON-RPC stream.
     banner-mode: "off"
@@ -13,6 +12,5 @@ spring:
     mcp:
       server:
         name: devrag-mcp
-        # Enables StdioServerTransportProvider and disables the HTTP transports
-        # (McpServerStdioDisabledCondition gates them on stdio=false).
+        # Enables the stdio transport and disables the HTTP ones.
         stdio: true

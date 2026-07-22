@@ -54,7 +54,6 @@ dependencies {
     implementation(libs.commons.lang3)
     implementation(libs.commons.collections4)
 
-    // Caffeine: read-through cache for replayed conversation citations (version from the Boot BOM).
     implementation("com.github.ben-manes.caffeine:caffeine")
 
     implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
@@ -78,5 +77,6 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-qdrant")
     testImplementation("org.testcontainers:testcontainers-redpanda")
+    testImplementation(libs.openai.java.client.okhttp)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

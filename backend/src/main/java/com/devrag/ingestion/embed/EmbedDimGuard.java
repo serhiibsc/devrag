@@ -10,10 +10,9 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Asserts that the EmbeddingModel dimension matches the configured Qdrant collection dimension
- * (invariant 11). Active only when ingestion profiles are loaded so it doesn't fire in tests or
- * pure-API contexts where Ollama/OpenAI may not be reachable. Set ingest.embed-guard.enabled=false
- * to skip when intentionally running with a bad/missing API key (e.g. DLT testing).
+ * Asserts the EmbeddingModel dimension matches the Qdrant collection dimension (encoded in its
+ * name). Ingestion-profile-gated so it doesn't fire where the embedding backend is unreachable; set
+ * {@code ingest.embed-guard.enabled=false} to skip (e.g. DLT testing with a bad key).
  */
 @Slf4j
 @Component
@@ -38,8 +37,8 @@ public class EmbedDimGuard {
     @PostConstruct
     void guard() {
         int dim = embeddingModel.dimensions();
-        // Collection name encodes dim by convention (devrag_bge_384, devrag_oai_1536); hybrid
-        // collections append CollectionNaming.HYBRID_SUFFIX after the dim (devrag_drama_1024_h).
+        // Collection name encodes dim (devrag_bge_384); hybrid appends HYBRID_SUFFIX
+        // (devrag_drama_1024_h).
         var base =
                 collectionName.endsWith(CollectionNaming.HYBRID_SUFFIX)
                         ? collectionName.substring(

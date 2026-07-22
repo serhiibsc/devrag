@@ -3,8 +3,10 @@ package com.devrag.agent.internal.retrieval;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Component;
 
@@ -23,15 +25,62 @@ public class RrfFuser {
     static final String RRF_SCORE_METADATA_KEY = "rrf_score";
 
     List<Document> fuse(List<List<Document>> rankedLists, int k, int cap) {
+        return fuse(rankedLists, k, cap, 0);
+    }
+
+    /**
+     * Fusion with a per-list fairness floor. When {@code minPerList > 0}, each non-empty list is
+     * guaranteed at least {@code min(minPerList, its size)} of its documents, so a denser or longer
+     * list can't dominate the capped output and starve another corpus. The floor is reserved
+     * round-robin and degrades within {@code cap}; remaining slots fill by fused score, and the
+     * final order is fused-score descending. {@code minPerList = 0} is plain top-{@code cap}
+     * fusion.
+     */
+    List<Document> fuse(List<List<Document>> rankedLists, int k, int cap, int minPerList) {
         if (cap <= 0) {
             return List.of();
         }
         var ranked = rankByFusedScore(accumulateRrfScores(rankedLists, k));
-        var fused = new ArrayList<Document>(Math.min(cap, ranked.size()));
-        for (var acc : ranked.subList(0, Math.min(cap, ranked.size()))) {
-            fused.add(withRrfScore(acc));
+
+        // Select up to `cap` ids: reserved floor first, then fill by fused score.
+        var selected = new LinkedHashSet<String>();
+        reserveFloor(rankedLists, minPerList, cap, selected);
+        for (var acc : ranked) {
+            if (selected.size() >= cap) {
+                break;
+            }
+            selected.add(acc.doc.getId());
+        }
+
+        // Emit in fused-score order; a reserved low-score doc stays at its own rank.
+        var fused = new ArrayList<Document>(selected.size());
+        for (var acc : ranked) {
+            if (selected.contains(acc.doc.getId())) {
+                fused.add(withRrfScore(acc));
+            }
         }
         return fused;
+    }
+
+    /**
+     * Reserves each list's top documents into {@code selected}, round-robin for {@code minPerList}
+     * rounds, stopping at {@code cap}: each round adds a list's highest-ranked not-yet-selected
+     * doc.
+     */
+    private static void reserveFloor(
+            List<List<Document>> rankedLists, int minPerList, int cap, Set<String> selected) {
+        for (int round = 0; round < minPerList; round++) {
+            for (var list : rankedLists) {
+                if (selected.size() >= cap) {
+                    return;
+                }
+                for (var doc : list) {
+                    if (selected.add(doc.getId())) {
+                        break; // reserved this list's next unseen doc for this round
+                    }
+                }
+            }
+        }
     }
 
     /** One accumulator per distinct doc id; each list adds {@code 1/(k + rank)} to its score. */

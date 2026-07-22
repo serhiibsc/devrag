@@ -2,7 +2,7 @@
 <configuration>
 
     <!-- Cloud (HTTP) deployment: structured JSON on stdout. Guarded against mcp-stdio
-         so a cloud+stdio combo never writes to stdout (invariant #17). -->
+         so a cloud+stdio combo never writes to stdout. -->
     <springProfile name="cloud &amp; !mcp-stdio">
         <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
             <!-- correlationId is a Logstash MDC field; LogstashEncoder includes all MDC automatically -->
@@ -51,8 +51,8 @@
         </root>
     </springProfile>
 
-    <!-- MCP stdio transport: stdout is reserved for JSON-RPC framing (invariant #17).
-         Every log line must go to stderr; Claude Desktop captures stderr to its log dir. -->
+    <!-- MCP stdio transport: stdout is reserved for JSON-RPC framing, so every log line goes to
+         stderr; Claude Desktop captures stderr to its log dir. -->
     <springProfile name="mcp-stdio">
         <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
             <target>System.err</target>

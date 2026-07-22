@@ -58,11 +58,9 @@ public class ResilientEmbeddingWriter {
     }
 
     /**
-     * Returns true when the Qdrant point is already current — it exists AND its stored {@code
-     * content_hash} payload matches {@code contentHash} (#8). A missing point, or a differing hash
-     * (the source chunk was edited), returns false so the chunk is re-embedded and UPSERTED onto
-     * the same stable point id — refreshing stale content with no orphan. Read-side raw Qdrant
-     * access is allowed for reads; the payload is fetched (vectors are not).
+     * True when the point exists AND its stored {@code content_hash} matches — else false, so an
+     * edited/new chunk is re-embedded and UPSERTED onto the same stable point id. Reads the payload
+     * only.
      */
     public boolean isUpToDate(String chunkId, @Nullable String contentHash) {
         var pointId =
@@ -99,10 +97,7 @@ public class ResilientEmbeddingWriter {
         }
     }
 
-    /**
-     * Wraps the embedding+write action with rate-limiter (outer) and retry (inner). Any unchecked
-     * exception from the action will be retried up to 3 times.
-     */
+    /** Wraps the embedding+write action with rate-limiter (outer) and retry (inner). */
     public void executeWithResilience(Runnable action) {
         Retry.decorateRunnable(retry, RateLimiter.decorateRunnable(rateLimiter, action)).run();
     }

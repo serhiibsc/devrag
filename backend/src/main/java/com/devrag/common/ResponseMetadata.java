@@ -26,4 +26,7 @@ public record ResponseMetadata(
         // A display label for a drama speaker/act/scene filter inferred from the query (e.g.
         // "HAMLET"), or null when none was inferred / an explicit filter was supplied. Surfaced so
         // the client can show a "Searching …'s speeches" chip; omitted from JSON when null.
-        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String inferredFilter) {}
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String inferredFilter,
+        // The distinct corpora the router searched this turn in "auto" mode (e.g. ["quarkus",
+        // "drama"]), surfaced as the "Sources" chip; absent/empty for an explicit corpus.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) @Nullable List<String> usedCorpora) {}

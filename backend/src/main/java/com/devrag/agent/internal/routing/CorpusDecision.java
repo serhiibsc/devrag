@@ -4,8 +4,8 @@ import com.devrag.common.CorpusIds;
 
 /**
  * Structured output from {@link CorpusRouter} — which corpus a query should target in {@code
- * "auto"} mode (ADR-017). The {@code corpusId} feeds {@code corpus.id} in {@code
- * PreRetrievalPlanner}; {@code rationale} is for log triage.
+ * "auto"} mode. The {@code corpusId} feeds {@code corpus.id} in {@code PreRetrievalPlanner}; {@code
+ * rationale} is for log triage.
  *
  * <p>Normalised: a null/blank {@code corpusId} defaults to {@link CorpusIds#DEFAULT} (the safe
  * fallback when the router is unsure), {@code confidence} is clamped to {@code [0.0, 1.0]}, and
@@ -21,6 +21,6 @@ public record CorpusDecision(String corpusId, double confidence, String rational
         if (rationale == null) {
             rationale = "";
         }
-        confidence = Math.max(0.0, Math.min(1.0, confidence));
+        confidence = Math.clamp(confidence, 0.0, 1.0);
     }
 }

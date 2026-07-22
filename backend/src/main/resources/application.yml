@@ -8,10 +8,8 @@ spring:
     group:
       ingest: "produce,consume"
   autoconfigure:
-    # Durable chat memory (ADR-016) is cloud-only. Hard-exclude the Redis chat-memory autoconfig by
-    # default so its RedisChatMemoryRepository never coexists with the in-memory repo (its conditions
-    # key on the concrete type, not the ChatMemoryRepository interface). The `cloud` profile re-enables
-    # it (override to an empty list) — deterministic, independent of the starter's internal conditions.
+    # Durable (Redis) chat memory is cloud-only; hard-exclude it by default so its repo never
+    # coexists with the in-memory one. The `cloud` profile re-enables it.
     exclude:
       - org.springframework.ai.model.chat.memory.redis.autoconfigure.RedisChatMemoryAutoConfiguration
   ai:
@@ -22,9 +20,8 @@ spring:
       chat:
         model: claude-sonnet-4-6
         max-tokens: 4096
-        # temperature lives in application-cloud.yml (the serving profile), NOT here: the newest
-        # models deprecate it (Opus 4.8 returns 400 "temperature is deprecated for this model"), so
-        # keeping it out of the base lets the Shakespeare eval exercise Opus on the local profile.
+        # temperature lives in application-cloud.yml, NOT here: the newest models reject it (Opus 4.8
+        # returns 400 "temperature is deprecated"), so the base stays clean for the Opus eval arm.
     openai:
       api-key: ${OPENAI_API_KEY:placeholder}
   kafka:
@@ -70,67 +67,62 @@ quarkus:
 
 ingest:
   async: false
-  # Which CorpusSource a produce run ingests (by corpusId). One run = one corpus → its own
-  # collection (ADR-003). Override per run, e.g. --ingest.corpus=drama.
+  # Which CorpusSource a produce run ingests (by corpusId); one run = one corpus. Override e.g.
+  # --ingest.corpus=drama.
   corpus: quarkus
   hybrid:
-    # Hybrid (dense + BM25 sparse) ingest — ADR-017 D3. When true, VectorStoreWriter routes to the
-    # raw-client named-vector upsert; the run MUST also override collection-name to the blue-green
-    # devrag_<corpus>_<dim>_h collection and set spring.ai.vectorstore.qdrant.initialize-schema=false
-    # (see RUNBOOK). Serving flips separately via app.rag.hybrid.corpora.
+    # Hybrid (dense + BM25 sparse) ingest. When true, also override collection-name to the
+    # devrag_<corpus>_<dim>_h collection and set initialize-schema=false (see RUNBOOK). Serving flips
+    # separately via app.rag.hybrid.corpora.
     enabled: false
 
 app:
   rag:
-    # 8 (was 5): matches the Shakespeare eval's retrieval depth and the router's "specific" bucket —
-    # 5 starves low-recall archaic verse, and search_docs binds this directly (ADR-017 D3).
-    top-k: 8
-    # Cosine floor for DENSE retrieval only (OpenAI-calibrated). Hybrid corpora ignore it: Qdrant
-    # RRF fusion returns rank-based scores, not cosine in [0,1], so hybrid is top-K-cut only.
+    # Serving/search_docs retrieval depth; 12 aligns dense with the hybrid min-top-k floor (below).
+    # Eval TOP_K stays 8.
+    top-k: 12
+    # Cosine floor for DENSE retrieval only (OpenAI-calibrated); hybrid is top-K-cut only (RRF scores
+    # aren't cosine).
     similarity-threshold: 0.5
     hybrid:
-      # Corpora served hybrid (dense + BM25 sparse, server-side RRF) from their blue-green
-      # devrag_<corpus>_<dim>_h collection — the serving flip after re-ingest + validate
-      # (ADR-017 D3). E.g. [drama]. Empty = all corpora stay on the dense Spring AI path.
+      # Corpora served hybrid from their devrag_<corpus>_<dim>_h collection (the serving flip). Empty
+      # = all corpora stay on the dense path.
       corpora: []
       # Candidate depth of each prefetch leg (dense / sparse) before RRF fusion.
       prefetch-limit: 50
-      # Retrieval-depth floor for hybrid corpora. Measured (drama, 2026-07-08): RRF fusion trades
-      # head precision for tail recall — hybrid recall@8 71% < dense 79%, but @12 89% / @16 95%
-      # break the dense ceiling. Smaller caller topKs are raised to this; larger pass through.
+      # Retrieval-depth floor for hybrid corpora (measured: hybrid recall@12 89% / @16 95% beat
+      # dense 79%@8). Smaller caller topKs are raised to this.
       min-top-k: 12
     router:
       top-k:
-        # "Specific" lookups get a narrower topK than "broad" (10) for precision, but 3 was tuned
-        # before the drama corpus and starves low-recall archaic verse — filtered drama recall is
-        # ~79%@8 vs far less @3 (DRILLS). 8 matches the Shakespeare eval's retrieval depth.
+        # "Specific" topK; 8 (not 3) — 3 starves low-recall archaic verse, and 8 matches the
+        # Shakespeare eval depth.
         specific: 8
     contextualize:
-      # Condense-question: rewrite a follow-up into a standalone query before retrieval so
-      # multi-turn anaphora ("how do I disable them?") retrieves correctly. No-op on the first turn
-      # and for session-less/MCP calls. Toggle off to restore single-turn behavior.
+      # Condense-question: rewrite a follow-up into a standalone query before retrieval (multi-turn
+      # anaphora). No-op on the first turn / session-less / MCP.
       enabled: true
     multihop:
       enabled: true
       per-sub-top-k: 5
-      post-fusion-cap: 10
+      post-fusion-cap: 12
       rrf-k: 60
       max-sub-queries: 4
   chat:
     memory:
-      # Max messages retained per REST conversation (X-Session-Id). In-memory only — Cloud Run
-      # scale-to-zero loses memory by design (ADR-004 Day-7 amendment / ADR-015 D7.7).
+      # Max messages per REST conversation (X-Session-Id). In-memory — Cloud Run scale-to-zero loses
+      # it by design.
       window: 20
   cors:
-    # Single browser origin allowed to call /api/** (ADR-015 D7.8). Default = Vite dev server;
-    # cloud injects CORS_ALLOWED_ORIGIN via the deploy workflow.
+    # Browser origin allowed on /api/** (default = Vite dev server; cloud injects CORS_ALLOWED_ORIGIN).
     allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+  # This service's own public origin, listed as the OpenAPI server. Cloud Run injects
+  # APP_PUBLIC_URL; the default keeps Swagger UI pointing at the local server off-cloud.
+  public-url: ${APP_PUBLIC_URL:http://localhost:8080}
   security:
     public-api:
-      # Cost protection on the public, unauthenticated answer surface (ADR-017): bound worst-case
-      # LLM spend without closing the demo. Per-IP rate limit (in-memory, all profiles) + global
-      # daily quota (Redis-shared on cloud, per-process off it) — both return HTTP 429. Disable the
-      # whole interceptor with enabled=false.
+      # Cost protection on the public answer surface: per-IP rate limit + global daily quota, both →
+      # HTTP 429. Disable with enabled=false.
       enabled: true
       per-ip-per-minute: 20
       daily-max: 1000

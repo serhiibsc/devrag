@@ -12,11 +12,10 @@ const CORPORA = [
 ]
 
 export function CorpusSelector({ corpus, onCorpusChange, disabled, locked }: Props) {
-  // aria-disabled instead of the disabled attribute: a truly disabled button doesn't receive hover
-  // in every browser, so the "why can't I click this" tooltip never shows. The reason renders via
-  // the custom data-tip tooltip (fast; the native title's ~1s delay can't be tuned); the click
-  // guard lives in onClick. Locked keeps a normal cursor — the phrase alone explains it; only the
-  // transient "wait for the stream" state shows not-allowed.
+  // aria-disabled, not the disabled attribute: a truly disabled button doesn't receive hover in
+  // every browser, so the "why can't I click this" tooltip would never show. The click guard
+  // therefore lives in onClick, and the reason renders via data-tip (the native title's ~1s delay
+  // can't be tuned).
   const inert = disabled || locked
   let reason: string | undefined
   if (locked) {

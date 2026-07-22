@@ -1,7 +1,10 @@
 # Cloud Build: build the React/Vite UI on GCP (amd64) and push to Artifact Registry.
 # Build context is frontend/. The API URL is baked into the bundle at build time.
 # Paths below are relative to the repo root, where the submit command runs.
-# Run from the repo root:  gcloud builds submit --config deploy/cloudbuild-ui.yaml .
+# Manual fallback for the GitHub Actions deploy — pass the API origin explicitly so it is not a
+# second hardcoded copy (the committed one lives in .github/workflows/deploy.yml as API_BASE_URL):
+#   gcloud builds submit --config deploy/cloudbuild-ui.yaml \
+#     --substitutions=_API_BASE_URL=https://<api-host> .
 steps:
   - name: gcr.io/cloud-builders/docker
     args:
@@ -9,7 +12,7 @@ steps:
       - -f
       - frontend/Dockerfile
       - --build-arg
-      - VITE_API_BASE_URL=https://devrag-api-nc3qcvjf2a-ew.a.run.app
+      - VITE_API_BASE_URL=${_API_BASE_URL}
       - -t
       - europe-west1-docker.pkg.dev/$PROJECT_ID/devrag/devrag-ui:v1
       - frontend

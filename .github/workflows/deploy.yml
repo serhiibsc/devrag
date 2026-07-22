@@ -15,11 +15,20 @@ permissions:
   contents: read
   id-token: write          # required for Workload Identity Federation
 
+# Deployment targets come from repo Variables (Settings → Secrets and variables → Actions →
+# Variables), alongside WIF_PROVIDER / DEPLOYER_SA — so no account-specific value is committed.
+# Required: PROJECT_ID, API_BASE_URL. See docs/RUNBOOK.md (One-time CI/CD bootstrap).
 env:
-  PROJECT_ID: devrag-500811
+  PROJECT_ID: ${{ vars.PROJECT_ID }}
   REGION: europe-west1
   AR_HOST: europe-west1-docker.pkg.dev
   REPO: devrag
+  # The API's public origin: baked into the UI bundle at build time (VITE_API_BASE_URL) and injected
+  # into the API as APP_PUBLIC_URL for the OpenAPI server list.
+  API_BASE_URL: ${{ vars.API_BASE_URL }}
+  # Comma-separated UI origins allowed on /api/**. Cloud Run answers at two URL formats and the
+  # browser's Origin is whichever it loaded from, so both must be listed or preflight 403s.
+  UI_ORIGINS: ${{ vars.UI_ORIGINS }}
 
 jobs:
   deploy-api:
@@ -67,7 +76,7 @@ jobs:
           gcloud run deploy devrag-api \
             --image="$IMG" \
             --region="${REGION}" \
-            --update-env-vars=^@^CORS_ALLOWED_ORIGIN=https://devrag-ui-nc3qcvjf2a-ew.a.run.app,https://devrag-ui-732061617886.europe-west1.run.app \
+            --update-env-vars="^@^CORS_ALLOWED_ORIGIN=${UI_ORIGINS}@APP_PUBLIC_URL=${API_BASE_URL}" \
             --quiet
 
   # The UI ships from the same push — one commit releases both services (same WIF deployer SA,
@@ -92,7 +101,7 @@ jobs:
         run: |
           IMG="${AR_HOST}/${PROJECT_ID}/${REPO}/devrag-ui:${GITHUB_SHA::12}"
           docker build -f frontend/Dockerfile \
-            --build-arg VITE_API_BASE_URL=https://devrag-api-nc3qcvjf2a-ew.a.run.app \
+            --build-arg "VITE_API_BASE_URL=${API_BASE_URL}" \
             -t "$IMG" frontend
           docker push "$IMG"
           echo "IMG=$IMG" >> "$GITHUB_ENV"

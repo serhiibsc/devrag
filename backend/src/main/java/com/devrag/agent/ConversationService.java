@@ -5,24 +5,17 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Browser-scoped conversation management for the chat sidebar. Every operation is keyed by an
- * opaque {@code browserId} (minted in the browser's localStorage) so one browser can only ever see
- * or mutate its own conversations.
- *
- * <p>Scoping note: {@code browserId} is a guessable client-supplied id, not authentication — it is
- * a deliberate "public demo, per-browser isolation" posture (ADR-017), not real multi-tenancy. Real
- * isolation needs auth, which is out of scope.
- *
- * <p>Metadata (title / timestamps) lives beside the chat-memory window — Redis on {@code cloud},
- * in-memory off it — mirroring the {@code ChatMemoryRepository} profile split (ADR-016).
+ * Browser-scoped conversation management for the chat sidebar, keyed by an opaque {@code browserId}
+ * (minted in localStorage) so a browser only sees its own conversations. This is per-browser
+ * isolation for a public demo, not authentication. Metadata lives beside the chat-memory window
+ * (Redis on {@code cloud}, in-memory off it).
  */
 public interface ConversationService {
 
     /**
-     * Records activity on a conversation: bumps its last-activity timestamp and, on the very first
-     * turn, asynchronously generates a ≤3-word title from {@code firstUserMessage} (generate-once).
-     * Best-effort and non-blocking — never throws and adds no latency to the answer path. No-op
-     * when either id is blank (e.g. an MCP/session-less call carries no {@code browserId}).
+     * Bumps the conversation's last-activity timestamp and, on the first turn, asynchronously
+     * generates a ≤3-word title. Best-effort, non-blocking, never throws; no-op when either id is
+     * blank.
      */
     void recordTurn(String browserId, String conversationId, String firstUserMessage);
 
@@ -42,11 +35,9 @@ public interface ConversationService {
     boolean delete(String browserId, String conversationId);
 
     /**
-     * Persists one answer turn's hydrated citations so a reopened conversation can render its
-     * sources (chat memory keeps only message text). Append-only, in answer order — every answer
-     * that stores an assistant message must record exactly one entry (empty list when none) so
-     * replay stays aligned. Best-effort; never throws on the answer path. No-op when {@code
-     * conversationId} is blank (MCP / session-less calls).
+     * Persists one answer turn's citations (chat memory keeps only text). Append-only, exactly one
+     * entry per assistant message (empty when none) so replay stays aligned. Best-effort; no-op
+     * when {@code conversationId} is blank.
      */
     void recordCitations(@Nullable String conversationId, List<Citation> citations);
 }

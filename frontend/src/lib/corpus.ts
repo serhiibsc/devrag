@@ -1,5 +1,17 @@
-// Per-corpus UI copy. Keyed by the corpus id sent to the backend ('quarkus' | 'drama' | 'auto');
-// drives the empty-state heading/examples and the input placeholder so the chrome follows the toggle.  
+// Everything the UI needs to *present* a corpus: its display name, and its per-corpus chrome
+// (empty-state heading/examples, input placeholder). Keyed by the corpus id sent to the backend
+// ('quarkus' | 'drama' | 'auto').
+
+const CORPUS_LABELS: Record<string, string> = { quarkus: 'Quarkus', drama: 'Shakespeare' }
+
+function corpusLabel(id: string): string {
+  return CORPUS_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
+}
+
+/** Display names for the "Sources" line; unknown ids fall back to a capitalized id. */
+export function corpusLabels(ids: readonly string[]): string {
+  return ids.map(corpusLabel).join(', ')
+}
 
 export interface CorpusExample {
   readonly q: string
@@ -25,7 +37,7 @@ const DRAMA_EXAMPLES: readonly CorpusExample[] = [
   { q: "What is Polonius's advice to Laertes?" },
 ]
 
-export const CORPUS_COPY: Record<string, CorpusCopy> = {
+const CORPUS_COPY: Record<string, CorpusCopy> = {
   quarkus: {
     title: 'Ask about Quarkus',
     subtitle: 'Grounded answers from the official Quarkus documentation, with cited sources.',

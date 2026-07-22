@@ -46,7 +46,7 @@ public class HybridSchema {
      * rejected). Canonical list, shared with the dense path's index bootstrap.
      */
     public static final List<String> FILTER_FIELDS =
-            List.of("character", "act", "scene", "sensitivity");
+            List.of("character", "act", "scene", "sensitivity", "play");
 
     /**
      * Idempotently creates the hybrid collection + filter payload indexes. If the collection
@@ -130,12 +130,17 @@ public class HybridSchema {
     }
 
     /**
-     * Best-effort per field (mirrors the dense path's bootstrap): a failure is logged, not fatal —
-     * unfiltered queries still work and a genuinely missing index re-surfaces on the first filtered
-     * call. {@code wait=true} so indexes exist before the first upsert completes.
+     * Idempotently ensures the {@link #FILTER_FIELDS} keyword payload indexes on an existing
+     * collection — the single bootstrap shared by ingestion ({@link #ensure}), the dense serve path
+     * ({@code CorpusVectorStores}) and the hybrid serve path ({@code QdrantRetrievalService}).
+     * Managed Qdrant runs strict mode (an unindexed filter is rejected with {@code
+     * INVALID_ARGUMENT: Index required …}), and a filter field ADDED to {@code FILTER_FIELDS} after
+     * a collection was ingested has no index until this runs — so the serve paths call it once per
+     * collection to self-heal without a re-ingest. Best-effort per field ({@code wait=true} so the
+     * index exists before the query that needs it): a failure is logged, not fatal — unfiltered
+     * queries still work and a genuinely missing index re-surfaces on the first filtered call.
      */
-    private static void ensureFilterIndexes(QdrantClient client, String collection)
-            throws InterruptedException {
+    public static void ensureFilterIndexes(QdrantClient client, String collection) {
         for (var field : FILTER_FIELDS) {
             try {
                 client.createPayloadIndexAsync(
@@ -147,6 +152,9 @@ public class HybridSchema {
                                 null,
                                 null)
                         .get();
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+                return;
             } catch (RuntimeException | ExecutionException e) {
                 log.debug("payload index {} on {}: {}", field, collection, e.getMessage());
             }

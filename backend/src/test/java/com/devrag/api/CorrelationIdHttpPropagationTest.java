@@ -101,6 +101,7 @@ class CorrelationIdHttpPropagationTest {
                         List.of(),
                         null,
                         null,
+                        null,
                         null));
     }
 }

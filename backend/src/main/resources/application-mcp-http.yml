@@ -5,11 +5,9 @@ spring:
     mcp:
       server:
         name: devrag-mcp
-        # stdio off so the HTTP transport autoconfig is not vetoed.
+        # stdio off so the HTTP transport autoconfig isn't vetoed.
         stdio: false
-        # Must be set explicitly: EnabledStreamableServerCondition uses
-        # @ConditionalOnProperty(protocol=STREAMABLE, matchIfMissing=false),
-        # so an absent value would NOT activate the streamable transport.
+        # Must be explicit: the streamable condition is matchIfMissing=false, so an absent value
+        # wouldn't activate it.
         protocol: STREAMABLE
-        # Endpoint default is /mcp (McpServerStreamableHttpProperties) — no clash
-        # with REST (/api/*) or actuator (/actuator/*), so left at the default.
+        # Endpoint defaults to /mcp — no clash with /api/* or /actuator/*.

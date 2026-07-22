@@ -4,14 +4,12 @@ import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Deterministic Shakespeare-eval metrics, checked against the {@link FtlnIndex} ground truth
- * (ADR-017 §C). Pure functions → CI-unit-tested, no infra. Both axes are where RAG provably beats a
- * model answering from memory: a grounded answer cites a real FTLN whose canonical speech contains
- * its quote; a fabricated answer cites a line that doesn't.
+ * Deterministic Shakespeare-eval metrics, checked against the {@link FtlnIndex} ground truth. Pure
+ * functions → CI-unit-tested. A grounded answer cites a real FTLN whose speech contains its quote;
+ * a fabricated one cites a line that doesn't.
  *
  * <p>Matching is normalization-tolerant (case, curly quotes/apostrophes, whitespace) and
- * substring-based, since {@code ftln_start} is the speech head and the cited speech may span
- * several printed lines.
+ * substring-based, since {@code ftln_start} is the speech head and a speech may span several lines.
  */
 public final class ShakespeareMetrics {
 
@@ -61,12 +59,9 @@ public final class ShakespeareMetrics {
     }
 
     /**
-     * Word-level normalization for quote matching: lowercase, then every run of non-alphanumeric
-     * characters (punctuation, straight/curly apostrophes, dashes, line breaks) collapses to one
-     * space. So a quote matches the canonical line whenever the <em>words</em> agree, regardless of
-     * how the typography renders — a model joining two sentences with ";" where the Folger text has
-     * ".—", or writing "green eyed" for "green-eyed", is still a real line. The axis is the words,
-     * not the punctuation.
+     * Word-level normalization for matching: lowercase, then every run of non-alphanumeric chars
+     * collapses to one space — so a quote matches whenever the <em>words</em> agree, regardless of
+     * typography ("green eyed" vs "green-eyed", ";" vs ".—"). The axis is words, not punctuation.
      */
     static String words(String s) {
         return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{Alnum}]+", " ").strip();

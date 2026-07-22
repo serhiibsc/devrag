@@ -150,4 +150,22 @@ class VectorStoreRetrieverAdapterTest {
         assertThat(docs.get(0).getMetadata()).containsEntry("title", "T");
         assertThat(docs.get(0).getScore()).isEqualTo(0.87);
     }
+
+    @Test
+    void stampsRetrievedCorpusOntoDocumentMetadata() {
+        // The provenance the auto-mode "Sources" chip reads: each doc carries which corpus it came
+        // from, so a fused cross-corpus result can be told apart. Original metadata is preserved.
+        when(retrievalService.retrieve(
+                        eq("anything"), anyInt(), anyDouble(), anyString(), any(FilterSpec.class)))
+                .thenReturn(
+                        List.of(new RetrievedChunk("id-1", "text-1", Map.of("title", "T"), 0.5)));
+
+        var docs =
+                retriever()
+                        .retrieve(queryWithContext(Map.of(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)));
+
+        assertThat(docs.get(0).getMetadata())
+                .containsEntry(CorpusKeys.DOC_CORPUS, CorpusIds.DRAMA)
+                .containsEntry("title", "T");
+    }
 }

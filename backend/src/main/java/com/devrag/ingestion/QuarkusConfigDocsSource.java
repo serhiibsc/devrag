@@ -17,18 +17,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Supplements the Quarkus corpus with the config <em>reference</em> — the property→default tables
- * that are generated at Quarkus build time and therefore absent from a git clone (so the AsciiDoc
- * prose alone can't answer "what's the default of {@code quarkus.http.port}?", the config-default
- * gap). The data is pre-built from quarkus.io's all-config page into a committed JSONL by {@code
- * scripts/build_quarkus_config.py}; here it becomes one {@link RawCorpusDocument} per extension,
- * tagged into the SAME {@code quarkus} corpus (same collection) so config chunks are retrieved
- * alongside the prose. Each property becomes its own {@link DocSection} (one chunk per property via
- * the {@code Chunker}'s section-aware path) — a 100%-signal embedding, so a precise "default of X"
- * query ranks the right chunk #1 instead of a diluted 400-property blob. {@code source} is the
- * fragment-less base URL; the Chunker appends {@code #<property-anchor>} per chunk (the exact
- * quarkus.io deep-link). {@code file_path} is a synthetic {@code _config/<section>.adoc} — unique
- * for the deterministic point id, and it deliberately does NOT match the Recall@K golden set (real
- * .adoc file names), so config chunks add coverage without being scored as golden hits.
+ * generated at Quarkus build time and absent from a git clone (so the prose alone can't answer
+ * "what's the default of {@code quarkus.http.port}?"). Pre-built into a committed JSONL by {@code
+ * scripts/build_quarkus_config.py}; each extension becomes one {@link RawCorpusDocument} in the
+ * same {@code quarkus} corpus, one {@link DocSection} per property so "default of X" ranks that
+ * property first. Synthetic {@code file_path} ({@code _config/<section>.adoc}) is not a real .adoc
+ * name, so it never counts as a Recall@K golden hit.
  */
 @Slf4j
 @Component
@@ -81,32 +75,28 @@ class QuarkusConfigDocsSource {
     }
 
     private RawCorpusDocument toRaw(ConfigSection cs) {
+        // source = the fragment-less base URL; the Chunker appends #<property-anchor> per chunk.
         var meta =
                 Map.<String, Object>of(
                         "file_path",
                         "_config/" + cs.section() + ".adoc",
                         "source",
-                        cs.url(), // fragment-less base; Chunker appends #<property-anchor>
-                        // per chunk
+                        cs.url(),
                         "title",
                         "Quarkus configuration: " + cs.title(),
                         "quarkus_ref",
                         props.ref(),
                         "sensitivity",
                         "low");
-        // One DocSection per property → the Chunker's section-aware path emits one chunk per
-        // property
-        // (source = base#<anchor>). Each property's row text is a focused, self-contained
-        // embedding.
+        // One DocSection per property → the Chunker emits one focused chunk per property.
         var sections =
                 cs.properties().stream().map(p -> new DocSection(p.anchor(), p.text())).toList();
-        // Non-blank doc text for the Chunker's blank-guard (the section-aware path chunks per
-        // property, not this blob).
+        // Non-blank text for the Chunker's blank-guard; the section-aware path chunks per property.
         var text =
                 cs.title()
                         + "\n"
                         + cs.properties().stream()
-                                .map(p -> p.text())
+                                .map(ConfigProperty::text)
                                 .collect(Collectors.joining("\n"));
         return new RawCorpusDocument(text, meta, sections);
     }

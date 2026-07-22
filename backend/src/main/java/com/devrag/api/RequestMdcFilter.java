@@ -19,16 +19,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Establishes the request-scoped MDC (logging) context once per request and clears it on unwind.
- * Deliberately owns all three request-scoped keys in one place so that set and clear share a single
- * lifecycle: {@code correlationId} (echoed header, generated if absent), {@code session.id} (from
- * {@code X-Session-Id}), and {@code streaming} (true on the SSE endpoint). The name is
- * intentionally broader than "correlation id" — these keys are one cohesive request-context concern
- * with one set/clear site, not three separate filters.
+ * Sets the request-scoped MDC context once per request and clears it on unwind — all three keys in
+ * one place so set and clear share a lifecycle: {@code correlationId} (echoed header, generated if
+ * absent), {@code session.id} ({@code X-Session-Id}), and {@code streaming} (SSE endpoint).
  *
  * <p>Reactor threads spawned by the streaming {@code Flux} are cleaned by automatic context
- * propagation (the registered {@code ThreadLocalAccessor} resets each key per signal), so no
- * per-Flux cleanup is needed — the same mechanism that already carries {@code correlationId}.
+ * propagation (the registered {@code ThreadLocalAccessor} resets each key), so no per-Flux cleanup.
  */
 @Component
 public class RequestMdcFilter extends OncePerRequestFilter {

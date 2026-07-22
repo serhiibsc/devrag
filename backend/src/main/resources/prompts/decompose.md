@@ -32,6 +32,9 @@ Query: "How do I enable CORS in Quarkus?"
 Query: "Who is Iago, and why does he plot against Othello?"
 {"subQueries":["Who is Iago in Othello","Why does Iago plot against Othello"],"rationale":"a character and their motive live in separate speeches"}
 
+Query: "How do I enable CORS in Quarkus, and what is Polonius's advice to Laertes?"
+{"subQueries":["How to enable CORS in Quarkus","Polonius's advice to Laertes in Hamlet"],"rationale":"cross-corpus: a Quarkus configuration how-to and a Shakespeare speech need separate evidence"}
+
 ## Output Format
 
 You MUST respond with valid JSON matching this schema exactly. Do not include any text before or after the JSON object.

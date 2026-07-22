@@ -29,11 +29,9 @@ import org.springframework.stereotype.Component;
 /**
  * Hybrid (dense + sparse) upsert path behind the {@link VectorStoreWriter} facade — present only
  * when {@code ingest.hybrid.enabled=true}, so the bean's existence IS the mode switch. Spring AI's
- * {@code QdrantVectorStore} cannot write named/sparse vectors, hence the raw client here (the
- * documented invariant-9 exception, ADR-017 D3); payload parity with the Spring AI path is locked
- * by {@code PayloadCodec}. Dense input is {@code Document.getText()} — byte-identical to what
- * {@code VectorStore.add()} embeds — and the point id stays the chunk's deterministic UUID, so the
- * {@code content_hash} idempotence pre-check keeps working unchanged.
+ * {@code QdrantVectorStore} can't write named/sparse vectors, hence the raw client; payload parity
+ * with the dense path is locked by {@code PayloadCodec}, and the point id stays the chunk's
+ * deterministic UUID so the {@code content_hash} pre-check still works.
  */
 @Slf4j
 @Component
@@ -56,10 +54,9 @@ class HybridUpsertWriter {
     }
 
     /**
-     * Blue-green guard + schema bootstrap, before the first upsert. Hybrid ingest must target a
-     * {@code _h} collection: live dense collections are never touched, and the retrieval side
-     * derives {@code CollectionNaming.hybrid(corpus, dim)} — a hybrid write anywhere else would
-     * simply never be served.
+     * Guards that hybrid ingest targets a {@code _h} collection (dense collections are never
+     * touched; retrieval only serves {@code CollectionNaming.hybrid(corpus, dim)}), then bootstraps
+     * its schema.
      */
     @PostConstruct
     void ensureSchema() {
@@ -85,8 +82,7 @@ class HybridUpsertWriter {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted during hybrid upsert", e);
         } catch (ExecutionException e) {
-            // Unchecked so ChunkProcessor's Resilience4j retry re-enters write(), like the dense
-            // path.
+            // Unchecked so ChunkProcessor's Resilience4j retry re-enters write().
             throw new IllegalStateException(
                     "Hybrid upsert failed (collection " + collectionName + ")", e.getCause());
         }
@@ -103,8 +99,8 @@ class HybridUpsertWriter {
     }
 
     /**
-     * One point: deterministic UUID id, named {dense, sparse} vectors, and the FULL Spring
-     * AI-shaped payload (every metadata key + the {@code doc_content} text field).
+     * One point: deterministic UUID id, named {dense, sparse} vectors, and the full Spring-AI
+     * payload.
      */
     static PointStruct point(
             String id,

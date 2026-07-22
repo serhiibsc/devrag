@@ -7,12 +7,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Query-side hybrid-retrieval switch ({@code app.rag.hybrid.*}, ADR-017 D3). {@code corpora} lists
- * the corpus ids served from their blue-green {@code _h} collection via the raw Query API (dense +
- * sparse prefetch → server-side RRF); everything else stays on the dense Spring AI path. This is
- * the serving flip: re-ingest → validate → add the corpus here → retire the old collection. {@code
- * prefetchLimit} is each prefetch leg's candidate depth before fusion — larger = better recall for
- * the fused top-K, at a mild latency cost.
+ * Query-side hybrid-retrieval switch ({@code app.rag.hybrid.*}). {@code corpora} lists the corpus
+ * ids served from their {@code _h} collection via the raw Query API (dense + sparse prefetch →
+ * server-side RRF); everything else stays on the dense Spring AI path. {@code prefetchLimit} is
+ * each leg's candidate depth before fusion (larger = better recall, mild latency cost).
  */
 @Validated
 @ConfigurationProperties("app.rag.hybrid")

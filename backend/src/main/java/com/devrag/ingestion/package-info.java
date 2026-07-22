@@ -1,4 +1,4 @@
-@ApplicationModule(allowedDependencies = {"common", "common :: sparse"})
+@ApplicationModule(allowedDependencies = {"common", "common :: sparse", "common :: tei"})
 @NullMarked
 package com.devrag.ingestion;
 

@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Offline retrieval metrics (ADR-018). Pure functions over a question's ranked retrieved-file list
- * and its golden set — no infra, so this is the one part of the eval covered by a CI unit test.
+ * Offline retrieval metrics — pure functions over a question's ranked retrieved-file list and its
+ * golden set, so this is the one part of the eval covered by a CI unit test.
  */
 public final class EvalMetrics {
 

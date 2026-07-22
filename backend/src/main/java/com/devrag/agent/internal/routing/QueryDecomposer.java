@@ -3,6 +3,7 @@ package com.devrag.agent.internal.routing;
 import com.devrag.agent.internal.MultihopProperties;
 import com.devrag.agent.internal.Prompts;
 import java.util.List;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -14,8 +15,8 @@ import org.springframework.stereotype.Service;
 /**
  * Decomposes a query into 1–4 self-contained sub-queries via a Haiku call. Pure function of the
  * input — reuses the {@code @Qualifier("classifier")} bean (same class of cheap pre-retrieval call
- * as the router, ADR-014 D6.3). Degrades to a single-element list of the original query (→
- * multi-hop bypasses) on over-cap truncation, parse failure, or empty output; never throws.
+ * as the router). Degrades to a single-element list of the original query (→ multi-hop bypasses) on
+ * over-cap truncation, parse failure, or empty output; never throws.
  */
 @Slf4j
 @Service
@@ -42,7 +43,7 @@ class QueryDecomposer {
         Decomposition decomposition;
         try {
             var raw =
-                    java.util.Objects.requireNonNullElse(
+                    Objects.requireNonNullElse(
                             classifierClient
                                     .prompt()
                                     .system(systemPrompt)
@@ -52,14 +53,12 @@ class QueryDecomposer {
                             "");
             decomposition = CONVERTER.convert(raw);
         } catch (RuntimeException e) {
-            // Don't propagate — a decomposer blip should never break the request. Log + fail safe.
             log.warn("decompose-failed query='{}' err={}", query, e.getMessage());
             return new Decomposition(List.of(query), FAIL_SAFE_RATIONALE);
         }
 
         var subQueries = decomposition.subQueries();
         if (subQueries.isEmpty()) {
-            // Degenerate LLM output (empty list). Treat like a fail-safe single-query request.
             log.warn("decompose-empty query='{}'; falling back to single-query", query);
             return new Decomposition(List.of(query), FAIL_SAFE_RATIONALE);
         }

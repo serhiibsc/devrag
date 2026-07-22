@@ -1,16 +1,13 @@
 package com.devrag.agent;
 
 /**
- * Public {@code metrics.*} advisor-context keys (ADR-018, query-path timers). Lives in the
- * named-interface package so both the {@code internal} retriever (writer) and {@link RagService}
- * (reader) can reference it without piercing the module boundary — same placement rationale as
- * {@link RoutingKeys} / {@link MultihopKeys}.
+ * Public {@code metrics.*} advisor-context keys. In the named-interface package so both the {@code
+ * internal} retriever (writer) and {@link RagService} (reader) can reference it — same placement as
+ * {@link RoutingKeys}.
  *
- * <p>Unlike the {@code routing.*}/{@code multihop.*} scalars, this is <em>not</em> registered with
- * {@code ContextRegistry} in {@code DevRagApplication}: it is read post-chain off {@code
- * ChatClientResponse.context()} purely to derive {@code llmMs}, and never needs to surface in the
- * MDC dev-log bracket. The advisor context map propagates it regardless of registration (RAA
- * preserves the {@code Query.context()} onto the response, same as the multi-hop fusion counts).
+ * <p>Not registered with {@code ContextRegistry}: it's read post-chain off {@code
+ * ChatClientResponse.context()} only to derive {@code llmMs}, never surfaced in MDC. The context
+ * map propagates it regardless (RAA preserves {@code Query.context()} onto the response).
  */
 public final class MetricsKeys {
 

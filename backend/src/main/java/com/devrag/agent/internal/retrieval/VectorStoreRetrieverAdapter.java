@@ -6,6 +6,7 @@ import com.devrag.agent.RoutingKeys;
 import com.devrag.common.CorpusIds;
 import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.ai.document.Document;
@@ -47,10 +48,21 @@ public class VectorStoreRetrieverAdapter implements DocumentRetriever {
                                 Document.builder()
                                         .id(chunk.id())
                                         .text(chunk.text())
-                                        .metadata(chunk.metadata())
+                                        .metadata(withCorpus(chunk.metadata(), corpusId))
                                         .score(chunk.score())
                                         .build())
                 .toList();
+    }
+
+    /**
+     * Stamps the retrieved corpus onto the chunk metadata (which arrives immutable) so downstream —
+     * RRF fusion, citations, and the auto-mode "Sources" chip — can tell which corpus each document
+     * of a mixed cross-corpus result came from.
+     */
+    private static Map<String, Object> withCorpus(Map<String, Object> metadata, String corpusId) {
+        var copy = new HashMap<String, Object>(metadata);
+        copy.put(CorpusKeys.DOC_CORPUS, corpusId);
+        return copy;
     }
 
     private static int resolveTopK(Map<String, Object> context, int fallback) {

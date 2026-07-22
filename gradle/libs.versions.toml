@@ -25,6 +25,9 @@ commons-collections4  = "4.5.0"
 jsoup                 = "1.22.1"
 resilience4j          = "2.4.0"
 
+# test libs
+openai-java           = "4.39.1"
+
 # Null-safety (NullAway + Error Prone) — JDK 25.
 # Keep versions paired (NullAway uses EP internals).
 # Old pin (EP 2.42.0 / NA 0.12.6) avoided NA 0.12.7 using a class removed in EP 2.50.0 → NoClassDefFoundError.
@@ -51,6 +54,8 @@ commons-collections4      = { module = "org.apache.commons:commons-collections4"
 jsoup                     = { module = "org.jsoup:jsoup",                                               version.ref = "jsoup" }
 resilience4j-retry        = { module = "io.github.resilience4j:resilience4j-retry",        version.ref = "resilience4j" }
 resilience4j-ratelimiter  = { module = "io.github.resilience4j:resilience4j-ratelimiter",  version.ref = "resilience4j" }
+
+openai-java-client-okhttp = { module = "com.openai:openai-java-client-okhttp",             version.ref = "openai-java" }
 
 gradle-plugin-spring-boot    = { module = "org.springframework.boot:spring-boot-gradle-plugin",       version.ref = "spring-boot" }
 gradle-plugin-spring-depmgmt = { module = "io.spring.gradle:dependency-management-plugin",            version.ref = "dependency-management" }

@@ -1,7 +1,6 @@
 /**
- * Evaluation harness (ADR-018): golden-set loading + offline metric computation. Reads the {@code
- * docs/eval/questions.yaml} golden set and (in later steps) drives the RAG pipeline across the
- * variant sweep. A measurement module, inert in serving — its runner is Spring-profile gated.
+ * Evaluation harness: golden-set loading, offline metric computation, and the variant sweep over
+ * the RAG pipeline. A measurement module, inert in serving — its runner is Spring-profile gated.
  */
 @ApplicationModule
 @NullMarked

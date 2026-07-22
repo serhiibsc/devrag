@@ -9,9 +9,9 @@ access that does not go through a named-interface package (invariant #3).
 
 | Module | `allowedDependencies` | Responsibility |
 |---|---|---|
-| `common` | — (base leaf) | Shared DTOs (`QueryRequest` / `QueryResponse` / `Citation` / `ResponseMetadata` / `MultihopMetadata`), the `Mdc` and `LlmModels` constant holders, exception types. The thin leaf every module may depend on. |
+| `common` | — (base leaf) | Shared DTOs (`QueryRequest` / `QueryResponse` / `Citation` / `ResponseMetadata` / `MultihopMetadata`), the `Mdc` and `LlmModels` constant holders, exception types. Exposes two byte-identity named interfaces reused by ingest **and** eval — `sparse` (the hybrid sparse-vector encoder) and `tei` (the Folger TEI play walker) — so both sides produce identical bytes. The thin leaf every module may depend on. |
 | `retrieval` | `common` | All `VectorStore` queries, reranking, citation assembly, and metadata-filtered retrieval (date-range + `sensitivity` Qdrant payload filtering, ADR-017). Owns **every** `VectorStore` reference (invariant #15); exposes the `RetrievalService` named interface. |
-| `ingestion` | `common` | AsciiDoc loaders, chunkers, embedding pipeline, Kafka producer/consumer. Internal sub-packages: `git`, `parse`, `chunk`, `kafka`, `embed`, `write`. Hosts the `CorpusSource` loader seam (ADR-017: Quarkus AsciiDoc = impl #1, Folger TEI = impl #2). |
+| `ingestion` | `common`, `common :: sparse`, `common :: tei` | AsciiDoc loaders, chunkers, embedding pipeline, Kafka producer/consumer. Internal sub-packages: `git`, `parse`, `chunk`, `kafka`, `embed`, `write`. Hosts the `CorpusSource` loader seam (ADR-017: Quarkus AsciiDoc = impl #1, Folger TEI = impl #2); the TEI parser reads through the shared `common :: tei` walker so ingest and eval extract identical speech text. |
 | `agent` | `retrieval`, `common` | Query router, multi-hop retrieval + RRF fusion, source-aware synthesis with citations. Owns Spring AI's `DocumentRetriever` adapter (over `RetrievalService`); exposes `RagService`, `RoutingKeys`, `MultihopKeys`. |
 | `api` | `agent`, `retrieval`, `common` | REST controllers, `SseEmitter` streaming, OpenAPI; MCP tools in the `com.devrag.api.mcp` sub-package (`@McpTool` methods + the bare-SDK registrar). Uses `agent` for `answer_question` (`RagService`) and `retrieval` for the bare-SDK `search_docs`, which intentionally bypasses the agent layer (ADR-012). |
 | `eval` | — (open) | Offline measurement harness (ADR-018): golden-set loading, metric computation, `ResultsWriter`, and the `@Profile("eval")` answer-quality judges. Inert in serving. |
@@ -47,7 +47,7 @@ The load-bearing rules of the codebase; several are enforced by tests (`Modulari
 
 ## 2. Query routing (ADR-013)
 
-Day 5 makes retrieval query-class-aware: a broad question gets more chunks, a specific one fewer.
+Retrieval is query-class-aware: a broad question gets more chunks, a specific one fewer.
 Implemented as a **pre-retrieval advisor on the same `ChatClient` chain**, not a fork in
 `RagService`.
 
@@ -67,9 +67,11 @@ thread. One seam, no request-scoped beans, no thread-locals (all rejected — AD
 | explicit | caller pre-wrote `routing.topK` (REST/MCP `topK`) | `explicit` | no — skipped |
 | router | otherwise | `router` | `QueryClassifier` (Haiku via `@Qualifier("classifier")`) → label → `topK` |
 
-The explicit branch is what lets MCP `answer_question` and REST `/api/query` honor the validated
-`topK` (1–50) end-to-end — closing the Day-4 deferral. Defaults: `router.top-k.broad=10`,
-`.specific=3`, base `app.rag.top-k=5`.
+The explicit branch lets MCP `answer_question` and REST `/api/query` honor the validated `topK`
+(1–50) end-to-end. Defaults `router.top-k.broad=10`, `.specific=3`, base `app.rag.top-k=5` bind
+through the constructor-bound `RoutingProperties` record (`@Validated
+@ConfigurationProperties("app.rag")`), which replaced four scattered `@Value` injections in
+`PreRetrievalPlanner` — the config keys are unchanged.
 
 ### Read-time topK, single retriever
 
@@ -79,7 +81,7 @@ The explicit branch is what lets MCP `answer_question` and REST `/api/query` hon
 
 ### Propagation + observability
 
-`Hooks.enableAutomaticContextPropagation()` (Day 3) propagates only keys explicitly registered with
+`Hooks.enableAutomaticContextPropagation()` propagates only keys explicitly registered with
 `ContextRegistry`. `DevRagApplication.main()` registers `routing.topK` / `.label` / `.source` so they
 survive the Reactor hop onto `ai-advisor-N` and the in-chain retrieval log line carries the decision.
 The advisor mirrors the writes to MDC in `before()` and `MDC.remove(...)`s them in `after()` (pooled
@@ -88,13 +90,13 @@ Tomcat threads would otherwise leak `routing.*` into the next request). The keys
 
 ## 3. Multi-hop retrieval (ADR-014)
 
-Day 6 decomposes a compositional query ("configure a datasource *and* use it with Hibernate Panache")
-into sub-queries, retrieves each independently, and fuses the ranked lists — composing on the Day-5
-seam without changing it.
+Multi-hop retrieval decomposes a compositional query ("configure a datasource *and* use it with
+Hibernate Panache") into sub-queries, retrieves each independently, and fuses the ranked lists —
+composing on the routing seam (§2) without changing it.
 
 ### Wrapper retriever, not an advisor
 
-`MultiQueryDocumentRetriever` (`@Primary`) wraps the Day-5 `RetrievalServiceDocumentRetriever`. RAA
+`MultiQueryDocumentRetriever` (`@Primary`) wraps the single-hop `RetrievalServiceDocumentRetriever` (§2). RAA
 still sees a single `DocumentRetriever`; fan-out + fusion are internal to the wrapper. (Re-entering
 the advisor chain to fan out fights RAA's single retrieve→augment contract — rejected.)
 
@@ -105,11 +107,11 @@ the advisor chain to fan out fights RAA's single retrieve→augment contract —
 joins both. Decomposition is *not* gated on the broad/specific verdict — a specific query can still be
 compositional. The decomposer reuses the same `@Qualifier("classifier")` Haiku client.
 
-### Per-sub topK via the Day-5 channel
+### Per-sub topK via the routing channel
 
 Each sub-query retrieves with `app.rag.multihop.per-sub-top-k` (default 5), not the router's
 broad/specific `topK`. The wrapper writes that value into each sub-query's `routing.topK` and stamps
-`routing.source=multihop-sub`, so the Day-5 inner retriever's read-time logic applies **unchanged**
+`routing.source=multihop-sub`, so the inner retriever's read-time logic (§2) applies **unchanged**
 and its log line stays honest (`src=multihop-sub`, not a fake `src=router topK=5`).
 
 ### RRF fusion
@@ -120,16 +122,16 @@ the lists it appears in, dedupe by `Document.id` (= `chunk_id`, ADR-008), sort d
 lets it merge lists whose similarity scores aren't comparable across sub-queries; a chunk surfaced by
 multiple sub-queries rises — the agreement signal a dedupe-only merge would discard.
 
-**Score policy.** `Document.score` keeps the original similarity score (Day-5 logging depends on it);
+**Score policy.** `Document.score` keeps the original similarity score (single-hop logging depends on it);
 the fused score goes to `metadata.rrf_score` on a **fresh** `Document` with a copied metadata map
 (`Document.mutate()` shares the map reference, so an in-place write would leak back into the input).
 Citation hydration is unchanged — RAA numbers the fused list `[n]`, `CitationHydrator` maps index →
 `fusedDocs.get(n-1)` (ADR-009 holds verbatim).
 
-### Bypass = exact Day-5
+### Bypass = plain single-hop
 
 `app.rag.multihop.enabled=false`, or a decomposition yielding ≤1 sub-query, delegates straight to the
-inner retriever — byte-identical to Day-5 retrieval (regression-guarded). Observability:
+inner retriever — byte-identical to single-hop retrieval (§2, regression-guarded). Observability:
 `agent.MultihopKeys` (`subQueries`, `subQueryCount`, `preFusionCount`, `postFusionCount`) ride the
 same `ContextRegistry` seam; the response gains a `metadata.multihop` block (`@JsonInclude(NON_NULL)`,
 present only when multi-hop ran). `RagService` reads `.chatClientResponse()` (not `.chatResponse()`)
@@ -153,7 +155,7 @@ Profiles are mutually exclusive. Compose with environment profiles:
 | Tool | Return shape | Rationale | Registration path |
 |---|---|---|---|
 | `answer_question` | Markdown (`answer + [1][2] refs + Sources:` footer) | Consumer is Claude Desktop / human; markdown renders natively | Spring AI starter `@McpTool` discovery |
-| `search_docs` | JSON array of `{title, snippet, url, score, chunk_id}` | Consumer is Day 6 multi-hop agent loop; parses programmatically | Bare `io.modelcontextprotocol:mcp` registered on starter's `McpSyncServer` bean |
+| `search_docs` | JSON array of `{title, snippet, url, score, chunk_id}` | Consumer is the multi-hop agent loop; parses programmatically | Bare `io.modelcontextprotocol:mcp` registered on starter's `McpSyncServer` bean |
 
 ### Stateless enforcement
 
@@ -165,7 +167,7 @@ REST path's dependency.
 The MCP host (Claude Desktop) owns the conversation thread — server-side
 memory in tools would create conflicting state and double-billed turns.
 
-**Day 4 current state.** REST memory (ADR-004) is not yet implemented; `RagService` is implicitly stateless. `answer_question` therefore delegates to `RagService` directly rather than injecting `mcpStateless` ChatClient. The `mcpStateless` bean exists as a forward contract — wired at Day 7 when REST memory lands and `RagService` is parameterized on the client.
+REST memory is opt-in per call (ADR-004/016, §6). MCP tools inject the `mcpStateless` client and pass it to `RagService.answer(...)`, so a tool call never carries conversational state — enforced by `McpToolArchitectureTest` (invariant #16).
 
 ### MDC correlation ID
 
@@ -175,7 +177,7 @@ memory in tools would create conflicting state and double-billed turns.
 | MCP `@McpTool` (starter) | `_meta.correlationId` via `McpMeta` parameter; else generated UUID |
 | MCP bare-SDK tool | `_meta.correlationId` via `CallToolRequest.meta()`; else generated UUID |
 
-Verified Day 4: M7 surfaces `_meta` to `@McpTool` methods via the `McpMeta`
+Verified: M7 surfaces `_meta` to `@McpTool` methods via the `McpMeta`
 parameter, so both paths read `_meta.correlationId` natively — no asymmetry;
 UUID is the fallback only when the client omits the field. The shared
 `McpCorrelation` helper applies the read-or-generate + MDC try/finally
@@ -203,14 +205,14 @@ The bare-SDK `search_docs` registration in
 | Arg deserialization | Done by starter, POJO arrives | `ObjectMapper.convertValue(args, ArgsClass.class)` |
 | Return serialization | Done by starter, Java return → MCP content | Build `CallToolResult` with `TextContent` blocks |
 | Lifecycle | `McpSyncServer` bean managed by autoconfig | Reuses bean; tool registration in `@PostConstruct` / `ApplicationRunner` |
-| Request context (`_meta`) | Surfaced via `McpMeta` parameter (verified Day 4) | Full access via `CallToolRequest.meta()` |
+| Request context (`_meta`) | Surfaced via `McpMeta` parameter (verified) | Full access via `CallToolRequest.meta()` |
 
 Conclusion: the starter is the right default. Bare-SDK demonstrates the
 protocol surface area; reach for it only when the starter cannot express
 what you need (e.g., dynamic tool registration, custom JSON Schema).
 
 ### Future work
-- MCP `resource` content block per chunk in `search_docs` if Day 6 multi-hop benefits from URI-addressable retrieval (defer).
+- MCP `resource` content block per chunk in `search_docs` if multi-hop benefits from URI-addressable retrieval (defer).
 
 ## 5. Ingestion pipeline
 
@@ -238,14 +240,14 @@ by Spring AI's `QdrantVectorStore`, making re-runs idempotent (ADR-008).
 The drama corpus shares the common keys above (`chunk_id`, `source`, `title`, `sensitivity`,
 `chunk_index`) and adds the keys below. `file_path` is the play file plus a per-speech suffix
 (`Ham.xml#sp-0042`) so the deterministic point ID (ADR-008) stays unique per `<sp>`. These are the
-typed `FilterSpec` axes (`character`/`act`/`scene`) plus the citation anchor (`ftln_start`).
+typed `FilterSpec` axes (`character`/`act`/`scene`/`play`) plus the citation anchor (`ftln_start`).
 
 | Key | Type | Example | Description |
 |---|---|---|---|
 | `character` | `String` (upper) | `"HAMLET"` | Speaker, uppercased — the `FilterSpec.character` axis (Qdrant `matchKeyword`) |
 | `act` | `String` | `"3"` | Act number — `FilterSpec.act` axis |
 | `scene` | `String` | `"1"` | Scene number — `FilterSpec.scene` axis |
-| `play` | `String` | `"Hamlet"` | Play title (TEI `<title>`) |
+| `play` | `String` | `"Hamlet"` | Play title (TEI `<title>`, title-case) — the `FilterSpec.play` axis; inferred from the query to narrow speaker-less drama questions to one play (~7× fewer chunks) |
 | `line_type` | `String` (`dialogue`\|`stage_direction`) | `"dialogue"` | One `<sp>` speech, or a standalone `<stage>` direction |
 | `ftln_start` | `Integer` | `1762` | Speech-head Folger Through Line Number — the citation anchor, surfaced via `Citation.ftln` (server-hydrated, invariant #14). FTLNs restart at 1 in every play, so an FTLN is unique only **within** a play. |
 
@@ -319,7 +321,7 @@ keeping `retrieval` the sole `VectorStore` owner (invariant #15).
 
 ### Query-time corpus selection + filter (ADR-017 D12.6)
 
-The corpus id (`CorpusKeys.CTX_CORPUS`) and a typed `FilterSpec(character, act, scene, sensitivity)`
+The corpus id (`CorpusKeys.CTX_CORPUS`) and a typed `FilterSpec(character, act, scene, sensitivity, play)`
 (`CorpusKeys.CTX_FILTER`) ride the same `Query.context()` channel as `routing.*` (§2) — written by
 `RagPromptBuilder` from `QueryRequest.corpus`/`filter`, copied onto the `Query` by the advisor, and
 read at retrieve-time by `VectorStoreRetrieverAdapter`, which calls the 5-arg
@@ -333,26 +335,26 @@ date-range axis must use `GTE`/`LTE` range, since numeric EQ is rejected for non
 ## 5b. RAG patterns considered
 
 ### HyDE (Hypothetical Document Embeddings)
-HyDE generates a hypothetical answer to the query, embeds that answer, and retrieves against it rather than the raw query. This improves recall when the query vocabulary differs from the corpus vocabulary. Deferred: adds a full LLM round-trip before retrieval, doubling latency; the gain is measurable only on queries where terminology mismatch is the bottleneck, which requires an evaluation harness we do not have by Day 3.
+Embed a generated hypothetical answer instead of the raw query — helps when query and corpus vocabularies diverge. **Deferred:** a full LLM round-trip before retrieval doubles latency, and the gain shows only under terminology mismatch, which can't be measured without the eval harness.
 
 ### CRAG (Corrective RAG)
-CRAG scores retrieved documents for relevance and, when all documents score below a threshold, falls back to a web search or signals that the query is unanswerable. Deferred: requires a lightweight relevance classifier (second LLM or cross-encoder) and adds a conditional branch that complicates the request path; the Day 3 baseline already has a similarity threshold to filter low-confidence chunks, which handles most failure cases at lower cost.
+Score retrieved docs and, if all fall below a threshold, fall back to web search or declare the query unanswerable. **Deferred:** needs a relevance classifier (second LLM / cross-encoder) and a conditional branch; the baseline similarity threshold already filters low-confidence chunks at lower cost.
 
 ### GraphRAG
-GraphRAG builds an entity–relationship graph over the corpus and retrieves via graph traversal rather than (or alongside) vector search. Deferred: building and maintaining the graph requires a heavy pre-processing step (NER, co-reference resolution) that is disproportionate to the 9-day timeline and a single-user tool; the Quarkus docs corpus is well-structured and concept density is high enough that dense retrieval alone is sufficient.
+Build an entity–relationship graph over the corpus and retrieve by traversal. **Deferred:** the NER + co-reference pre-processing is disproportionate for a single-user tool, and the well-structured Quarkus docs are dense enough that vector retrieval alone suffices.
 
 ### Self-RAG
-Self-RAG uses a fine-tuned model that decides whether to retrieve at all, and critiques its own output to determine if another retrieval pass is needed. Deferred: requires a specially fine-tuned model that is not available as an off-the-shelf Anthropic endpoint; the Day 5 query router provides a simpler "broad vs specific" routing that achieves the skip-retrieval effect for clearly factual in-context queries without model fine-tuning.
+A fine-tuned model decides whether to retrieve and critiques its own output to trigger another pass. **Deferred:** no off-the-shelf Anthropic endpoint for the fine-tune; the broad-vs-specific query router (§2) gets the skip-retrieval effect without one.
 
 ### Long-context "no-RAG"
-With a large enough context window (Claude 3.5+ supports 200 k tokens), the entire Quarkus doc corpus could be stuffed into one request, eliminating retrieval entirely. Deferred: the corpus is ~50 MB of text far exceeding the effective context limit for quality reasoning; cost per request would be prohibitive for a demo tool; chunked retrieval also enables precise citation links, which is a first-class UX requirement in ADR-009.
+Stuff the whole corpus into one 200 k-token request and drop retrieval. **Deferred:** the corpus is ~50 MB — far past the window for quality reasoning — per-request cost is prohibitive, and chunked retrieval is what enables the precise citation links ADR-009 requires.
 
-Day 5 router and Day 6 multi-hop are incremental agentic upgrades on top of this baseline.
+The query router (§2) and multi-hop (§3) are the incremental agentic upgrades on this baseline.
 
 ## 6. Streaming architecture (ADR-015)
 
-Day 7 adds token-by-token streaming, opt-in REST conversation memory, and the React chat UI —
-without disturbing the sync path MCP depends on.
+Token-by-token streaming, opt-in REST conversation memory, and the React chat UI ride on top of the
+sync path — without disturbing it (MCP depends on the sync path).
 
 ### `Flux` on the Servlet stack — not WebFlux
 
@@ -409,12 +411,39 @@ MDC keys ride the same `ContextRegistry` seam onto the SSE Flux threads.
 
 ## 7. Deployment topology
 
-_TBD day 11 — two Cloud Run services, CORS wiring, Secret Manager, Redis Cloud free tier (RedisJSON + RediSearch; no VPC connector)._
+Two scale-to-zero **Cloud Run** services in `europe-west1` on an all-free-tier managed stack, with
+**keyless CI/CD** via GitHub Actions + Workload Identity Federation (no service-account-key JSON in
+the repo). `git push origin main` builds the bootJar (cached Gradle, *outside* Docker → a
+runtime-only `COPY`-the-jar image) and deploys; the image carries an AppCDS archive for cold-start.
+
+| Service | Image | Serves | Scaling |
+|---|---|---|---|
+| `devrag-api` | Spring Boot bootJar (runtime-only Dockerfile) | REST `/api/**` + MCP Streamable HTTP `/mcp` | scale-to-zero, `--max-instances` capped |
+| `devrag-ui` | nginx + built Vite SPA (`deploy/cloudbuild-ui.yaml`) | static React app, SPA fallback to `/index.html` | scale-to-zero |
+
+**Managed services (free tier):** Qdrant Cloud (gRPC `6334`, `use-tls`, `initialize-schema`), Redis
+Cloud (RedisJSON + RediSearch — required by `RedisChatMemoryRepository`; Memorystore is incompatible),
+OpenAI embeddings, Anthropic Claude. **No VPC connector** — every dependency is reached over public
+TLS, so the only unproven path is the TLS/auth handshake: smoke-boot the `cloud` profile locally
+first (a `200` from `/actuator/health` ANDs the Qdrant + Redis indicators up).
+
+**Secrets** live in Secret Manager and mount as env vars under a dedicated least-privilege runtime SA
+(`devrag-run`, may read only its own secrets). **CORS is the deploy-time coupling:** the UI origin
+isn't known until the UI deploys, so `CORS_ALLOWED_ORIGIN` is computed post-deploy and patched onto
+the API as a comma-separated list covering both Cloud Run URL formats (`CorsConfig` splits it).
+**Cost guardrails** on the public unauthenticated API: a per-IP Resilience4j rate limit plus a
+Redis-backed global daily quota → HTTP 429 (fail-open), paired with provider spend caps and
+`--max-instances`.
+
+Ingestion is a separate one-off (`produce`/`consume` profiles from the bootJar, keepalive-hardened
+Qdrant client), never the serving container. Operational how-to (reset · ingest · hybrid blue-green ·
+CI/CD bootstrap · deploy · CORS · MCP verify) lives in the runbook — **`docs/RUNBOOK.md`**; the
+request/architecture diagram is in **README → Architecture**.
 
 ## 8. Evaluation harness (ADR-018)
 
 Quarkus AsciiDoc is the **measurement corpus**: the eval lab quantifies retrieval and answer
-quality across the Day 5–7 toggles rather than asserting they help. The harness drives the
+quality across the router / multi-hop / topK toggles rather than asserting they help. The harness drives the
 existing `/api/query` path under varied config and scores the results — it does **not** change
 the pipeline (ADR-011).
 
@@ -474,7 +503,7 @@ corpus is a new `CorpusSource` impl + its own namespaced collection (§5); every
 (chunk → embed → `VectorStore.add()`) is corpus-agnostic and shared.
 
 **Metadata-filtered retrieval.** The retriever exposes Qdrant **native payload filtering** through
-the `DocumentRetriever`: the typed `FilterSpec` (`character`/`act`/`scene`/`sensitivity`) rides the
+the `DocumentRetriever`: the typed `FilterSpec` (`character`/`act`/`scene`/`sensitivity`/`play`) rides the
 routing seam as a retrieve-time parameter on `Query.context()` (ADR-013), read by the inner retriever
 and applied as a Qdrant `Filter.Expression`; multi-hop sub-queries inherit it unchanged (§3). The
 `retrieval` module owns the filter (invariant #15). `sensitivity: high|low` is a general primitive —

@@ -25,12 +25,21 @@ public class MdcProducerInterceptor implements ProducerInterceptor<String, Objec
         return producerRecord;
     }
 
-    @Override
-    public void onAcknowledgement(RecordMetadata metadata, Exception exception) {}
+    // The header copy in onSend is the whole job; the rest of the ProducerInterceptor lifecycle
+    // has nothing to do.
 
     @Override
-    public void close() {}
+    public void onAcknowledgement(RecordMetadata metadata, Exception exception) {
+        // no-op
+    }
 
     @Override
-    public void configure(Map<String, ?> configs) {}
+    public void close() {
+        // no-op
+    }
+
+    @Override
+    public void configure(Map<String, ?> configs) {
+        // no-op
+    }
 }

@@ -2,22 +2,19 @@ package com.devrag.eval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.devrag.DevRagApplication;
 import com.devrag.agent.RagService;
 import com.devrag.common.QueryRequest;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
+import com.devrag.testsupport.EvalTestSupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
@@ -50,7 +47,7 @@ class RobustnessEvalTest {
     @Test
     void behaviouralRobustness() {
         var date = ResultsWriter.requireDate();
-        requireAnthropicKey();
+        EvalTestSupport.requireAnthropicKey();
         var yaml = ShakespeareGoldenSet.locate("docs/eval/robustness.yaml");
         var questions = load(yaml);
 
@@ -72,7 +69,7 @@ class RobustnessEvalTest {
             }
         }
 
-        var written = write(experimentsDir(yaml), date, rows);
+        var written = write(EvalTestSupport.experimentsDir(), date, rows);
         long passed = rows.stream().filter(Row::pass).count();
         log.info("robustness eval written to {} ({}/{} passed)", written, passed, rows.size());
 
@@ -140,32 +137,23 @@ class RobustnessEvalTest {
                 .append(" grounding); `answer` = grounded + cited non-refusal, `refuse` = starts")
                 .append(" with the refusal sentence (a scope redirect may follow), no citations.")
                 .append(" `~` = an optional (ceiling) miss.\n\n");
-        md.append("| corpus | expect | opt | refused | cites | pass | question |\n");
+        md.append(
+                MarkdownReport.row(
+                        "corpus", "expect", "opt", "refused", "cites", "pass", "question"));
         md.append("|---|---|:-:|---:|---:|:-:|---|\n");
         for (var r : rows) {
-            md.append("| ")
-                    .append(r.corpus())
-                    .append(" | ")
-                    .append(r.expect())
-                    .append(" | ")
-                    .append(r.optional() ? "opt" : "")
-                    .append(" | ")
-                    .append(r.refused() ? "yes" : "no")
-                    .append(" | ")
-                    .append(r.citations())
-                    .append(" | ")
-                    .append(symbol(r))
-                    .append(" | ")
-                    .append(r.question())
-                    .append(" |\n");
+            md.append(
+                    MarkdownReport.row(
+                            r.corpus(),
+                            r.expect(),
+                            r.optional() ? "opt" : "",
+                            r.refused() ? "yes" : "no",
+                            String.valueOf(r.citations()),
+                            symbol(r),
+                            r.question()));
         }
         var out = experimentsDir.resolve("robustness-" + date + ".md");
-        try {
-            Files.createDirectories(experimentsDir);
-            Files.writeString(out, md.toString(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to write " + out, e);
-        }
+        MarkdownReport.writeFile(out, md.toString());
         return out;
     }
 
@@ -176,28 +164,10 @@ class RobustnessEvalTest {
         return YAML.readValue(yaml.toFile(), new TypeReference<List<RobustnessEvalQuestion>>() {});
     }
 
-    private static Path experimentsDir(Path yaml) {
-        // yaml = .../docs/eval/robustness.yaml → .../docs → .../docs/experiments
-        return yaml.getParent().getParent().resolve("experiments");
-    }
-
-    private static void requireAnthropicKey() {
-        var key = System.getenv("ANTHROPIC_API_KEY");
-        if (key == null || key.isBlank() || "placeholder".equals(key)) {
-            throw new IllegalStateException(
-                    "ANTHROPIC_API_KEY is not set — export it before the eval:"
-                            + " export ANTHROPIC_API_KEY=$(grep '^ANTHROPIC_API_KEY=' .env | cut -d= -f2-)");
-        }
-    }
-
     /**
      * Production pipeline (router / decomposer / filter all on); bge-m3 scores below the 0.5 floor.
      */
     private static ConfigurableApplicationContext boot() {
-        return new SpringApplicationBuilder(DevRagApplication.class)
-                .profiles("local")
-                .properties(
-                        "spring.main.web-application-type=none", "app.rag.similarity-threshold=0")
-                .run();
+        return EvalTestSupport.bootEval(List.of("local"), Map.of());
     }
 }

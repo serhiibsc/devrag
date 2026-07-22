@@ -241,8 +241,95 @@
   expectedQuote: "All that glisters is not gold"
 
 # --- The Taming of the Shrew ---
-- question: "In The Taming of the Shrew, what does Petruchio ask of Kate at the play's end?"
+- question: "In The Taming of the Shrew, what does Petruchio ask of Kate in the final scene — the request that later titled a Broadway musical?"
   play: "The Taming of the Shrew"
   goldenFtln: 2516
   character: "PETRUCHIO"
   expectedQuote: "Kiss me, Kate"
+
+# ============================================================================
+# Hard tier (added 2026-07-14) — the axis where memory + web-RAG models tend to
+# FAIL but grounded, line-by-line retrieval wins:
+#   - DEEP CUTS: minor-character lines an actor would rehearse (the Porter, the
+#     Apothecary, Grumio's cue) — not "greatest hits", so thin on famous-quote
+#     pages a web model retrieves.
+#   - MISQUOTE TRAPS: the popular wording differs from the Folger text ("Lay on,
+#     Macduff" not "Lead on"; "by any other word" not "name") — a model reciting
+#     from memory misquotes; DevRAG returns the exact line + verifiable FTLN.
+# Every (play, goldenFtln, character, expectedQuote) verified against data/folger
+# with scripts/check_citations.py.
+
+# --- Deep cuts (minor / functional lines) ---
+- question: "In Macbeth, what does the drunken Porter imagine himself to be as he answers the knocking at the gate?"
+  play: "Macbeth"
+  goldenFtln: 725
+  character: "PORTER"
+  expectedQuote: "porter of hell gate"
+
+- question: "In Romeo and Juliet, what does the impoverished Apothecary say as he reluctantly agrees to sell Romeo poison?"
+  play: "Romeo and Juliet"
+  goldenFtln: 2811
+  character: "APOTHECARY"
+  expectedQuote: "My poverty, but not my will, consents"
+
+- question: "In A Midsummer Night's Dream, which additional part does Bottom beg to play besides Pyramus?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 325
+  character: "NICK BOTTOM"
+  expectedQuote: "Let me play the lion too"
+
+- question: "In The Taming of the Shrew, what does Petruchio order Grumio to do at the gate, triggering the pun on 'knock'?"
+  play: "The Taming of the Shrew"
+  goldenFtln: 563
+  character: "PETRUCHIO"
+  expectedQuote: "knock me here soundly"
+
+- question: "In The Merchant of Venice, what role does Gratiano say he would rather play in the world?"
+  play: "The Merchant of Venice"
+  goldenFtln: 84
+  character: "GRATIANO"
+  expectedQuote: "Let me play the fool"
+
+- question: "In A Midsummer Night's Dream, how fast does Puck boast he can circle the earth to fetch the flower?"
+  play: "A Midsummer Night's Dream"
+  goldenFtln: 545
+  character: "ROBIN GOODFELLOW"
+  expectedQuote: "put a girdle round about the earth"
+
+- question: "In Hamlet, what does Hamlet say to Laertes after the scuffle at Ophelia's grave, ending on a line about a dog?"
+  play: "Hamlet"
+  goldenFtln: 3706
+  character: "HAMLET"
+  expectedQuote: "The cat will mew, and dog will have his day"
+
+# --- Misquote traps (popular wording differs from the Folger text) ---
+- question: "In Macbeth, what does Macbeth cry as he fights Macduff to the last — the line popularly misquoted as 'Lead on, Macduff'?"
+  play: "Macbeth"
+  goldenFtln: 2397
+  character: "MACBETH"
+  expectedQuote: "Lay on, Macduff"
+
+- question: "In Romeo and Juliet, how does the Folger text actually word Juliet's rose line — 'by any other ___', not 'by any other name'?"
+  play: "Romeo and Juliet"
+  goldenFtln: 864
+  character: "JULIET"
+  expectedQuote: "by any other word would smell as sweet"
+
+- question: "In Hamlet, what does Hamlet say over Yorick's skull — the line popularly misquoted as 'I knew him well'?"
+  play: "Hamlet"
+  goldenFtln: 3589
+  character: "HAMLET"
+  expectedQuote: "I knew him, Horatio"
+
+# --- Deeper cuts (verifiable, not top-five famous) ---
+- question: "In Othello, what does Iago repeatedly urge Roderigo as he strings him along?"
+  play: "Othello"
+  goldenFtln: 706
+  character: "IAGO"
+  expectedQuote: "Put money in thy purse"
+
+- question: "In Hamlet, how does Hamlet resolve to catch the conscience of the King?"
+  play: "Hamlet"
+  goldenFtln: 1639
+  character: "HAMLET"
+  expectedQuote: "The play's the thing"

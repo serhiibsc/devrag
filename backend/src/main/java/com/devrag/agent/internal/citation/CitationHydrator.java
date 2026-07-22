@@ -4,6 +4,7 @@ import static org.apache.commons.collections4.CollectionUtils.isEmpty;
 
 import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.common.Citation;
+import com.devrag.common.Snippets;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -23,22 +24,15 @@ public class CitationHydrator {
     }
 
     /**
-     * Hydrates citations from the LLM's 1-based indices (invariant #14). {@code answer} is the
-     * answer prose used to make each citation line-precise (ADR-0009 D9.5). <b>Quarkus</b>: {@code
-     * url} gains a browser text-fragment ({@code :~:text=…}) highlighting the quoted phrase.
-     * <b>Drama</b>: two links — {@code url} = "Exact match" (a native {@code #line-<quoted-line>}
-     * anchor, resolved from the quoted phrase's offset via the chunk's {@code line_index}) and
-     * {@code contextUrl} = "Speech start" (the stored per-speech anchor) — because Folger's
-     * line-highlight JS can't co-render with a text fragment in one URL.
+     * Hydrates citations from the LLM's 1-based indices; {@code answer} is the prose used to make
+     * each link phrase-precise (see {@link #links}). Out-of-range indices are dropped.
      */
     public List<Citation> hydrate(List<Integer> indices, List<Document> documents, String answer) {
         if (isEmpty(indices)) {
             return List.of();
         }
-
         var seen = new LinkedHashSet<Integer>();
         for (int idx : indices) {
-            // citedSourceIndices are 1-based (see prompts/rag-system.md and RagConfiguration).
             if (idx < 1 || idx > documents.size()) {
                 log.warn(
                         "citedSourceIndex {} out of range (1-{}), dropping", idx, documents.size());
@@ -46,52 +40,39 @@ public class CitationHydrator {
                 seen.add(idx);
             }
         }
+        return seen.stream().map(idx -> toCitation(idx, documents, answer)).toList();
+    }
 
-        return seen.stream()
-                .map(
-                        idx -> {
-                            var doc = documents.get(idx - 1);
-                            var meta = doc.getMetadata();
-                            var ftln = ftln(meta.get("ftln_start"));
-                            var title =
-                                    (String) meta.getOrDefault("title", "Quarkus Documentation");
-                            var links =
-                                    links(
-                                            (String) meta.getOrDefault("source", ""),
-                                            answer,
-                                            doc.getText(),
-                                            ftln,
-                                            (String) meta.get("line_index"),
-                                            chunkIndex(meta.get("chunk_index")));
-                            return new Citation(
-                                    idx,
-                                    ftln != null ? humanizeActScene(title) : title,
-                                    (String) meta.getOrDefault("file_path", ""),
-                                    links.url(),
-                                    links.contextUrl(),
-                                    snippet(doc.getText()),
-                                    doc.getScore() != null ? doc.getScore() : 0.0,
-                                    ftln);
-                        })
-                .toList();
+    private Citation toCitation(int idx, List<Document> documents, String answer) {
+        var doc = documents.get(idx - 1);
+        var meta = doc.getMetadata();
+        var ftln = ftln(meta.get("ftln_start"));
+        var title = (String) meta.getOrDefault("title", "Quarkus Documentation");
+        var links =
+                links(
+                        (String) meta.getOrDefault("source", ""),
+                        answer,
+                        doc.getText(),
+                        ftln,
+                        (String) meta.get("line_index"),
+                        chunkIndex(meta.get("chunk_index")));
+        return new Citation(
+                idx,
+                ftln != null ? humanizeActScene(title) : title,
+                (String) meta.getOrDefault("file_path", ""),
+                links.url(),
+                links.contextUrl(),
+                snippet(doc.getText()),
+                doc.getScore() != null ? doc.getScore() : 0.0,
+                ftln);
     }
 
     private record Links(String url, @Nullable String contextUrl) {}
 
     /**
-     * Builds the "exact match" {@code url} (+ drama "speech start" {@code contextUrl}) from the
-     * chunk's {@code source} anchor and the answer↔chunk phrase overlap (ADR-0009 D9.5).
-     *
-     * <p><b>Drama</b> ({@code ftln} present): resolve the quoted phrase's char offset (from {@link
-     * TextFragment.Match}) to its exact line via the chunk's {@code line_index}, and build a native
-     * {@code #line-<quoted-line>} anchor — "Exact match" — with the stored {@code #line-<head>}
-     * anchor as "Speech start". The offset→line lookup only aligns on the speech's first chunk;
-     * absent an index (or on a later chunk) it falls back to the single speech anchor.
-     * <b>Quarkus</b>: one link carrying ONLY the text fragment — a stored {@code #section} anchor
-     * is dropped when a fragment exists, because two scroll targets make the page hop (GitHub's SPA
-     * re-scrolls to the anchor while the browser scrolls to the highlight). Weak-overlap citations
-     * keep the stored anchor as the fallback, as do multi-line code-listing overlaps whose
-     * cross-line fragment terms hop on GitHub's rendered blob.
+     * The "exact match" {@code url} (+ drama "speech start" {@code contextUrl}) from the chunk's
+     * {@code source} anchor and the answer↔chunk phrase overlap. No source or no overlap → the
+     * stored anchor unchanged.
      */
     private static Links links(
             String source,
@@ -107,24 +88,37 @@ public class CitationHydrator {
         if (m == null) {
             return new Links(source, null); // weak overlap → just the stored anchor
         }
-        if (ftln != null) {
-            // Drama: line-accurate "Exact match" (#line-<quoted-line>) + "Speech start" (the stored
-            // #line-<head>). Offsets align only on the speech's first chunk.
-            String quoteLoc =
-                    (chunkIndex == null || chunkIndex == 0)
-                            ? lineOf(lineIndex, m.chunkStart())
-                            : null;
-            if (quoteLoc == null) {
-                return new Links(source, null); // no line index (or a later chunk) → speech anchor
-            }
-            var exact = stripFragment(source) + "#line-" + quoteLoc;
-            // Quote on the speech's first line → exact == source → a single link.
-            return exact.equals(source) ? new Links(exact, null) : new Links(exact, source);
+        return ftln != null ? dramaLinks(source, m, lineIndex, chunkIndex) : quarkusLink(source, m);
+    }
+
+    /**
+     * Drama: a line-accurate {@code #line-<quoted-line>} "Exact match" plus the stored {@code
+     * #line-<head>} "Speech start" — two links because Folger's line-highlight JS can't co-render
+     * with a text fragment in one URL. The offset→line lookup aligns only on the speech's first
+     * chunk; absent an index (or on a later chunk) it falls back to the single speech anchor.
+     */
+    private static Links dramaLinks(
+            String source,
+            TextFragment.Match m,
+            @Nullable String lineIndex,
+            @Nullable Integer chunkIndex) {
+        String quoteLoc =
+                (chunkIndex == null || chunkIndex == 0) ? lineOf(lineIndex, m.chunkStart()) : null;
+        if (quoteLoc == null) {
+            return new Links(source, null);
         }
-        // Quarkus: text fragment only — a stored #section anchor would compete with the fragment's
-        // scroll and make the page hop; the anchor survives only on weak-overlap citations above.
-        // A multi-line directive (encoded %0A) means the overlap ran into a rendered <pre> code
-        // listing whose cross-line terms hop on GitHub's blob — keep the stable #section anchor.
+        var exact = stripFragment(source) + "#line-" + quoteLoc;
+        // Quote on the speech's first line → exact == source → a single link.
+        return exact.equals(source) ? new Links(exact, null) : new Links(exact, source);
+    }
+
+    /**
+     * Quarkus: the text fragment only — a stored {@code #section} anchor would compete for the
+     * scroll and make the page hop. A multi-line ({@code %0A}) overlap ran into a rendered code
+     * listing whose cross-line terms hop on GitHub's blob → keep the stable {@code #section}
+     * anchor.
+     */
+    private static Links quarkusLink(String source, TextFragment.Match m) {
         if (m.directive().contains("%0A")) {
             return new Links(source, null);
         }
@@ -204,15 +198,12 @@ public class CitationHydrator {
         if (text == null) {
             return "";
         }
-        // Drop leading whitespace + stray stage-direction punctuation (e.g. a leading ", aside")
-        // so a snippet never opens on a comma; if it still begins mid-sentence, lead with an
-        // ellipsis.
+        // Strip leading whitespace + stray punctuation so a snippet never opens on a comma; if it
+        // still begins mid-sentence, lead with an ellipsis.
         var s = text.strip().replaceFirst("^[\\s\\p{Pd},;:.]+", "").strip();
         if (!s.isEmpty() && Character.isLowerCase(s.charAt(0))) {
             s = "…" + s;
         }
-        return s.length() <= snippetMaxChars
-                ? s
-                : s.substring(0, snippetMaxChars) + "... (truncated)";
+        return Snippets.truncate(s, snippetMaxChars);
     }
 }

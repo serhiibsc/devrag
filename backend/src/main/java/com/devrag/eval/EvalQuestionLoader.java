@@ -9,9 +9,9 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
- * Loads the {@code docs/eval/questions.yaml} golden set (ADR-018). Reads from a {@link Path} (a
- * repo doc artifact, not a classpath resource). Jackson 3 ({@code tools.jackson}) YAML; {@code
- * readValue} throws an unchecked {@code JacksonException}, so no checked handling.
+ * Loads the {@code docs/eval/questions.yaml} golden set from a {@link Path} (a repo doc artifact,
+ * not a classpath resource). Jackson 3 YAML; {@code readValue} throws unchecked, so no checked
+ * handling.
  */
 @Slf4j
 public class EvalQuestionLoader {

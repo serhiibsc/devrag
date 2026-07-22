@@ -43,10 +43,11 @@ yarn-error.log*
 cls.txt
 logs.txt
 logs/
-DRILLS.md
-LOOM.md
 mcp_test_claude.md
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Shakespeare eval raw-response cache (ShakespeareEvalTest -Deval.replay); regenerated per live run
+.eval-cache/

@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,18 +104,12 @@ class RagServiceTest {
     void returnsQueryResponse_withCorrectShape() {
         MDC.put("correlationId", "test-corr-id");
         var doc =
-                Document.builder()
-                        .id("id-0")
-                        .text("Quarkus config text")
-                        .metadata(
-                                Map.of(
-                                        "title", "Config Guide",
-                                        "file_path", "quarkus-config.adoc",
-                                        "source",
-                                                "https://github.com/quarkusio/quarkus/blob/3.36.0/quarkus-config.adoc",
-                                        "quarkus_ref", "3.36.0"))
-                        .score(0.9)
-                        .build();
+                fullDoc(
+                        "id-0",
+                        "Quarkus config text",
+                        "Config Guide",
+                        "quarkus-config.adoc",
+                        "https://github.com/quarkusio/quarkus/blob/3.36.0/quarkus-config.adoc");
 
         stubChatClientChain(
                 "{\"answer\":\"Use quarkus.http.ssl-* properties.\",\"citedSourceIndices\":[1]}",
@@ -149,13 +144,13 @@ class RagServiceTest {
     void multihopMetadata_presentWhenEnabled() {
         var ctx =
                 Map.of(
-                        com.devrag.agent.MultihopKeys.CTX_ENABLED,
+                        MultihopKeys.CTX_ENABLED,
                         true,
-                        com.devrag.agent.MultihopKeys.CTX_SUB_QUERIES,
+                        MultihopKeys.CTX_SUB_QUERIES,
                         List.of("s1", "s2"),
-                        com.devrag.agent.MultihopKeys.CTX_PRE_FUSION_COUNT,
+                        MultihopKeys.CTX_PRE_FUSION_COUNT,
                         8,
-                        com.devrag.agent.MultihopKeys.CTX_POST_FUSION_COUNT,
+                        MultihopKeys.CTX_POST_FUSION_COUNT,
                         5);
         stubChatClientChain("{\"answer\":\"ok\",\"citedSourceIndices\":[]}", List.of(), ctx);
 
@@ -173,11 +168,38 @@ class RagServiceTest {
         stubChatClientChain(
                 "{\"answer\":\"ok\",\"citedSourceIndices\":[]}",
                 List.of(),
-                Map.of(com.devrag.agent.MultihopKeys.CTX_ENABLED, false));
+                Map.of(MultihopKeys.CTX_ENABLED, false));
 
         var response = ragService.answer(new QueryRequest("atomic", null), chatClient);
 
         assertThat(response.metadata().multihop()).isNull();
+    }
+
+    @Test
+    void usedCorpora_inMetadata_whenAutoModeAndDocsCarryCorpus() {
+        stubChatClientChain(
+                "{\"answer\":\"ok\",\"citedSourceIndices\":[]}",
+                List.of(docWithCorpus("q1", "quarkus"), docWithCorpus("d1", "drama")));
+
+        var response =
+                ragService.answer(
+                        new QueryRequest("cross-corpus", null).withCorpus("auto"), chatClient);
+
+        assertThat(response.metadata().usedCorpora()).containsExactly("quarkus", "drama");
+    }
+
+    @Test
+    void usedCorpora_null_whenNotAutoMode() {
+        // Docs carry a corpus stamp, but an explicit (non-auto) corpus gets no chip.
+        stubChatClientChain(
+                "{\"answer\":\"ok\",\"citedSourceIndices\":[]}",
+                List.of(docWithCorpus("q1", "quarkus")));
+
+        var response =
+                ragService.answer(
+                        new QueryRequest("pinned", null).withCorpus("quarkus"), chatClient);
+
+        assertThat(response.metadata().usedCorpora()).isNull();
     }
 
     @Test
@@ -194,17 +216,12 @@ class RagServiceTest {
     @Test
     void streamAnswer_emitsCleanProseTokens_thenCitations_andSuppressesCitedLine() {
         var doc =
-                Document.builder()
-                        .id("id-0")
-                        .text("Quarkus SSL text")
-                        .metadata(
-                                Map.of(
-                                        "title", "SSL Guide",
-                                        "file_path", "ssl.adoc",
-                                        "source", "https://example/ssl.adoc",
-                                        "quarkus_ref", "3.36.0"))
-                        .score(0.9)
-                        .build();
+                fullDoc(
+                        "id-0",
+                        "Quarkus SSL text",
+                        "SSL Guide",
+                        "ssl.adoc",
+                        "https://example/ssl.adoc");
 
         // Delimited streaming format: clean prose deltas, then a trailing CITED line on the
         // finish-reason chunk (which also carries the documents per BaseAdvisor.adviseStream).
@@ -228,7 +245,7 @@ class RagServiceTest {
                 events.stream()
                         .filter(e -> "token".equals(e.event()))
                         .map(ServerSentEvent::data)
-                        .collect(java.util.stream.Collectors.joining());
+                        .collect(Collectors.joining());
         assertThat(prose).isEqualTo("Use the ssl config [1].");
         assertThat(events).noneMatch(e -> e.data() != null && e.data().contains("CITED"));
         // Terminal event is the hydrated citations payload.
@@ -335,6 +352,58 @@ class RagServiceTest {
         assertThat(events).extracting(ServerSentEvent::event).doesNotContain("interpreted");
     }
 
+    @Test
+    void streamAnswer_emitsCorpusEvent_beforeCitations_whenAutoModeAndDocsCarryCorpus() {
+        // usedCorpora is derived from the retrieved documents' corpus stamp (which rides the
+        // finish-reason response like the documents), NOT the advisor context.
+        stubStream(
+                List.of(
+                        clientResponse("Answer [1].", List.of()),
+                        clientResponse(
+                                "\nCITED: []",
+                                List.of(
+                                        docWithCorpus("q1", "quarkus"),
+                                        docWithCorpus("d1", "drama")))));
+
+        var events =
+                ragService
+                        .streamAnswer(
+                                new QueryRequest("cross-corpus", null).withCorpus("auto"),
+                                chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        var corpus =
+                events.stream().filter(e -> "corpus".equals(e.event())).findFirst().orElseThrow();
+        assertThat(corpus.data()).contains("quarkus").contains("drama");
+
+        // The corpus chip precedes the terminal citations frame (which stays last).
+        var order = events.stream().map(ServerSentEvent::event).toList();
+        assertThat(order.indexOf("corpus")).isLessThan(order.indexOf("citations"));
+        assertThat(events.get(events.size() - 1).event()).isEqualTo("citations");
+    }
+
+    @Test
+    void streamAnswer_noCorpusEvent_whenNotAutoMode() {
+        // Even with corpus-stamped docs, an explicit (non-auto) corpus emits no chip.
+        stubStream(
+                List.of(
+                        clientResponse(
+                                "An answer [1].\nCITED: []",
+                                List.of(docWithCorpus("q1", "quarkus")))));
+
+        var events =
+                ragService
+                        .streamAnswer(
+                                new QueryRequest("pinned", null).withCorpus("quarkus"), chatClient)
+                        .collectList()
+                        .block();
+
+        assertThat(events).isNotNull();
+        assertThat(events).extracting(ServerSentEvent::event).doesNotContain("corpus");
+    }
+
     private static void assertCitationWarning(List<ServerSentEvent<String>> events) {
         assertThat(events).extracting(ServerSentEvent::event).contains("citations", "warning");
         var citations =
@@ -356,6 +425,32 @@ class RagServiceTest {
             builder.metadata(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT, documents);
         }
         return ChatClientResponse.builder().chatResponse(builder.build()).build();
+    }
+
+    /** A retrieved document stamped with its corpus (the provenance the "Sources" chip reads). */
+    private static Document docWithCorpus(String id, String corpus) {
+        return Document.builder()
+                .id(id)
+                .text("t-" + id)
+                .metadata(Map.of(CorpusKeys.DOC_CORPUS, corpus))
+                .score(0.9)
+                .build();
+    }
+
+    /** A full-metadata retrieved document (title / file_path / source / quarkus_ref). */
+    private static Document fullDoc(
+            String id, String text, String title, String filePath, String source) {
+        return Document.builder()
+                .id(id)
+                .text(text)
+                .metadata(
+                        Map.of(
+                                "title", title,
+                                "file_path", filePath,
+                                "source", source,
+                                "quarkus_ref", "3.36.0"))
+                .score(0.9)
+                .build();
     }
 
     private void stubStream(List<ChatClientResponse> responses) {

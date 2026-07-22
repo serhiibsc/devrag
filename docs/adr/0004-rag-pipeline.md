@@ -63,14 +63,14 @@ The six string keys (`routing.topK` / `.label` / `.source` plus `explicit`/`rout
 ### D13.5 — MDC enrichment + per-request cleanup in `after()`
 The advisor mirrors its context writes to MDC in `before()`. Tomcat threads are pooled and `CorrelationIdFilter` only clears `correlationId`, so `after()` does `MDC.remove(...)` for the three `routing.*` keys to prevent leakage into the next request. Logback pattern (`!cloud & !mcp-stdio` and `mcp-stdio` blocks) renders `[corr=%X{correlationId:-} src=%X{routing.source:-} label=%X{routing.label:-} topK=%X{routing.topK:-}]`. Cloud profile uses `LogstashEncoder` (auto-includes all MDC).
 
-### D13.6 — Classifier smoke gated by profile
-`ClassifierSmokeRunner` in `com.devrag.agent.internal`, gated by `@Profile("classifier-smoke")` (was originally a `CommandLineRunner` on `DevRagApplication` hitting Anthropic on every startup, including tests). Opt in with `--spring.profiles.active=...,classifier-smoke` to validate the `@Qualifier("classifier")` ChatClient against a real key.
+### D13.6 — Classifier smoke gated by profile *(runner since removed)*
+`ClassifierSmokeRunner` in `com.devrag.agent.internal`, gated by `@Profile("classifier-smoke")` (was originally a `CommandLineRunner` on `DevRagApplication` hitting Anthropic on every startup, including tests). Opt in with `--spring.profiles.active=...,classifier-smoke` to validate the `@Qualifier("classifier")` ChatClient against a real key. **The decision that mattered — never hit a paid API on startup — stands; the throwaway runner itself was deleted in the 2026-07 cleanup once the classifier wiring was covered by tests.**
 
 **Consequences.**
 - **MCP `answer_question` no longer "lies" about `topK`** — the parameter (1-50) is honored end-to-end via the explicit branch. Day-4 deferral closed.
 - **REST `/api/query` `topK`** (`@Max(50)`) honored the same way.
 - **The router is a building block, not a feature gate.** Day-6 multi-hop composes further advisors on the same chain.
-- The classifier is a fast Haiku call but still a network round-trip per uncached request; if latency becomes load-bearing, options are: cache by normalized query, batch with the main call, or gate behind a length heuristic (deferred until measured).
+- The classifier is a fast Haiku call but still a network round-trip per uncached request; if latency becomes load-bearing: cache by normalized query, batch with the main call, or gate behind a length heuristic (deferred until measured).
 
 ## ADR-014 — Multi-hop retrieval via wrapper `DocumentRetriever` (Day 6)
 

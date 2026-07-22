@@ -37,11 +37,9 @@ public class AsciiDocLoader {
     }
 
     /**
-     * Loads one .adoc file into per-section plain text. Resolves {@code include::} directives via
-     * the base directory and UNSAFE mode, then walks the asciidoctorj AST so each {@link
-     * DocSection} carries a GitHub heading-anchor slug — letting a citation deep-link to the
-     * section (Part B). If the AST walk yields nothing (parse trouble), falls back to the prior
-     * convert→HTML→strip path with no sections, so a file is never dropped for lack of structure.
+     * Loads one .adoc file into per-section text: resolves {@code include::} via UNSAFE mode, then
+     * walks the AST so each {@link DocSection} carries a GitHub heading-anchor slug. An empty walk
+     * falls back to flat HTML-stripped text (no sections), so a file is never dropped.
      */
     public LoadedDoc load(Path file, Path docsDir) throws IOException {
         var filename = file.getFileName().toString();
@@ -89,9 +87,7 @@ public class AsciiDocLoader {
                 .build();
     }
 
-    /**
-     * Flattens the whole file to text (the pre-Part-B path) — used only when the AST walk is empty.
-     */
+    /** Flattens the whole file to text — used only when the AST walk yields no sections. */
     private String flatText(Path file, String filename, Options opts) throws IOException {
         var html = asciidoctor.convertFile(file.toFile(), opts);
         if (html == null) {
@@ -101,17 +97,15 @@ public class AsciiDocLoader {
     }
 
     /**
-     * One {@link DocSection} per top-level ({@code ==}) section, anchored by its heading slug;
-     * subsections are folded into their parent's text (rendered inline by {@code getContent()}),
-     * not given their own anchor. Any preamble before the first heading is an anchorless leading
-     * section.
+     * One {@link DocSection} per top-level ({@code ==}) section (subsections fold into the parent's
+     * text, no own anchor); the preamble before the first heading is an anchorless leading section.
+     * No sections → empty list → the loader falls back to flat text.
      *
      * <p><b>Why section-level, not per-block:</b> AsciidoctorJ's {@code getContent()} on a bare
      * list node ({@code ulist}/{@code olist}/{@code dlist}) inflates pathologically — a 3-item list
      * in a 3 KB file rendered ~900 KB, exploding a whole doc 200×. Rendering at the
      * section/preamble level (a container that lays out its own lists correctly) avoids it
-     * entirely; the Part-A text fragment still highlights the exact phrase within the linked
-     * section.
+     * entirely; the text fragment still highlights the exact phrase within the linked section.
      *
      * <p>No sections at all → empty list, so the loader falls back to flat text (anchors are moot).
      */
@@ -129,8 +123,7 @@ public class AsciiDocLoader {
                 String text = body.isEmpty() ? heading : (heading + "\n" + body).strip();
                 sections.add(new DocSection(GithubAnchor.slug(heading), text));
             } else {
-                // With sections present, document-level non-section blocks are the preamble — a
-                // container context that renders its children correctly.
+                // Non-section top-level blocks = the preamble.
                 preamble.append(render(node)).append('\n');
             }
         }

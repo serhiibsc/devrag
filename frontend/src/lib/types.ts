@@ -26,22 +26,18 @@ export interface Message {
   // A display label for a drama speaker/act/scene filter inferred from the query (e.g. "HAMLET"),
   // shown as a chip. Absent for non-drama or when no speaker was inferred.
   inferredFilter?: string
-}
-
-// Drama-corpus metadata filter (mirrors com.devrag.common.DramaFilter). Exact-match keys.
-export interface DramaFilter {
-  character?: string
-  act?: string
-  scene?: string
+  // The corpora the router searched this turn in "auto" mode (e.g. ['quarkus', 'drama']), shown as
+  // the "Sources" chip above the citations. Absent for an explicit corpus (no chip).
+  usedCorpora?: string[]
 }
 
 // Request body for POST /api/query/stream (sessionId travels in the X-Session-Id header).
-// corpus: 'quarkus' (default) | 'drama' | 'auto' (router picks). filter narrows a drama query.
+// corpus: 'quarkus' (default) | 'drama' | 'auto' (router picks). The backend also accepts topK and
+// an explicit drama filter; the UI sends neither — retrieval depth is the router's job and the
+// speaker/play filter is inferred per turn (ADR-017 D12.3).
 export interface QueryRequest {
   query: string
-  topK?: number
   corpus?: string
-  filter?: DramaFilter
 }
 
 // One row in the sidebar conversation list (GET /api/conversations). title is null for ~1s after
@@ -66,5 +62,6 @@ export type SseEvent =
   | { type: 'citations'; citations: Citation[] }
   | { type: 'interpreted'; query: string }
   | { type: 'filter'; label: string }
+  | { type: 'corpus'; corpora: string[] }
   | { type: 'warning'; message: string }
   | { type: 'error'; message: string }

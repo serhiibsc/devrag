@@ -6,8 +6,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.devrag.agent.CorpusKeys;
 import com.devrag.agent.MultihopKeys;
 import com.devrag.agent.RoutingKeys;
+import com.devrag.agent.internal.MultihopProperties;
+import com.devrag.agent.internal.SubQueryPlan;
+import com.devrag.common.CorpusIds;
+import com.devrag.retrieval.FilterSpec;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.HashMap;
 import java.util.List;
@@ -30,20 +35,17 @@ class MultiHopRetrieverTest {
     private static final int RRF_K = 60;
     private static final int POST_FUSION_CAP = 10;
     private static final int PER_SUB_TOP_K = 5;
+    private static final int CROSS_CORPUS_MIN = 2;
 
     private final DocumentRetriever inner = mock(DocumentRetriever.class);
     private final ExecutorService sameThread = new SameThreadExecutorService();
     private final RrfFuser fuser = new RrfFuser();
 
     private MultiHopRetriever retriever() {
-        return new MultiHopRetriever(
-                inner,
-                sameThread,
-                RRF_K,
-                POST_FUSION_CAP,
-                PER_SUB_TOP_K,
-                fuser,
-                new SimpleMeterRegistry());
+        var props =
+                new MultihopProperties(
+                        true, PER_SUB_TOP_K, POST_FUSION_CAP, RRF_K, 4, CROSS_CORPUS_MIN);
+        return new MultiHopRetriever(inner, sameThread, props, fuser, new SimpleMeterRegistry());
     }
 
     private static Document doc(String id) {
@@ -153,6 +155,45 @@ class MultiHopRetrieverTest {
         verify(inner, org.mockito.Mockito.times(2)).retrieve(any(Query.class));
         assertThat(q.context()).containsEntry(MultihopKeys.CTX_PRE_FUSION_COUNT, 0);
         assertThat(q.context()).containsEntry(MultihopKeys.CTX_POST_FUSION_COUNT, 0);
+    }
+
+    @Test
+    void fanOut_federatedPlans_routeEachSubQueryToItsOwnCorpusAndFilter() {
+        var ctx = new HashMap<String, Object>();
+        ctx.put(MultihopKeys.CTX_ENABLED, true);
+        ctx.put(MultihopKeys.CTX_SUB_QUERIES, List.of("cors", "polonius"));
+        var poloniusFilter = new FilterSpec(List.of("POLONIUS"), null, null, null);
+        ctx.put(
+                CorpusKeys.CTX_SUB_PLANS,
+                List.of(
+                        new SubQueryPlan("cors", CorpusIds.QUARKUS, FilterSpec.none()),
+                        new SubQueryPlan("polonius", CorpusIds.DRAMA, poloniusFilter)));
+        var q = queryWith("cross-corpus", ctx);
+
+        when(inner.retrieve(any(Query.class)))
+                .thenReturn(List.of(doc("q1"), doc("q2")))
+                .thenReturn(List.of(doc("d1"), doc("d2")));
+
+        var out = retriever().retrieve(q);
+
+        var captor = ArgumentCaptor.forClass(Query.class);
+        verify(inner, org.mockito.Mockito.times(2)).retrieve(captor.capture());
+        var subs = captor.getAllValues();
+
+        // Each sub-query targets its own corpus + filter (federation), plus the multi-hop
+        // overrides.
+        assertThat(subs.get(0).text()).isEqualTo("cors");
+        assertThat(subs.get(0).context())
+                .containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.QUARKUS)
+                .containsEntry(CorpusKeys.CTX_FILTER, FilterSpec.none())
+                .containsEntry(RoutingKeys.CTX_TOP_K, PER_SUB_TOP_K);
+        assertThat(subs.get(1).text()).isEqualTo("polonius");
+        assertThat(subs.get(1).context())
+                .containsEntry(CorpusKeys.CTX_CORPUS, CorpusIds.DRAMA)
+                .containsEntry(CorpusKeys.CTX_FILTER, poloniusFilter);
+
+        // Cross-corpus fan-out: both corpora represented in the fused output.
+        assertThat(out).extracting(Document::getId).contains("q1", "d1");
     }
 
     @Test

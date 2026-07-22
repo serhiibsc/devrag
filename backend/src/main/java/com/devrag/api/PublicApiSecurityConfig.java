@@ -7,15 +7,13 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.handler.MappedInterceptor;
 
 /**
- * Wires {@link PublicApiRateLimitInterceptor} onto the answer endpoints only ({@code /api/query}
- * and {@code /api/query/stream}) — the expensive LLM surface. The sidebar conversation endpoints
- * are intentionally left ungated. Toggle off with {@code app.security.public-api.enabled=false}
- * (defaults on).
+ * Wires {@link PublicApiRateLimitInterceptor} onto the answer endpoints only ({@code /api/query*})
+ * — the expensive LLM surface; the sidebar endpoints are left ungated. Toggle off with {@code
+ * app.security.public-api.enabled=false}.
  *
  * <p>Exposed as a {@link MappedInterceptor} bean from a plain {@code @Configuration} (not a {@code
- * WebMvcConfigurer}/{@code @Component}) so it is auto-detected by the full app yet never dragged
- * into {@code @WebMvcTest} slices — which would otherwise demand the non-web {@link DailyQuota}
- * bean.
+ * WebMvcConfigurer}) so it's auto-detected by the full app yet never dragged into
+ * {@code @WebMvcTest} slices, which would then demand the non-web {@link DailyQuota} bean.
  */
 @Configuration
 @ConditionalOnProperty(

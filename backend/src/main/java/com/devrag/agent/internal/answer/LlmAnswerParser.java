@@ -10,10 +10,9 @@ import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.stereotype.Component;
 
 /**
- * Encapsulates the structured-output converter for the sync answer path. Exposes the JSON-schema
- * {@link #format()} that the system prompt substitutes into its {@code {format}} placeholder, and
- * {@link #parse(ChatResponse)} which degrades to raw text + a warning on malformed JSON. Injectable
- * (unlike the prior {@code private static final} converter), so it can be mocked in tests.
+ * The structured-output converter for the sync answer path: {@link #format()} feeds the system
+ * prompt's {@code {format}} placeholder, {@link #parse(ChatResponse)} degrades to raw text + a
+ * warning on malformed JSON. Injectable so it can be mocked in tests.
  */
 @Slf4j
 @Component
@@ -32,13 +31,11 @@ public class LlmAnswerParser {
     }
 
     /**
-     * Parses the structured LLM output, degrading to the raw text + a warning on malformed JSON.
+     * Parses the structured LLM output, degrading to raw text + a warning on malformed JSON.
      *
-     * <p>Recovery layer: the model occasionally prepends prose to the JSON envelope — most visibly
-     * on refusals, where it emits {@code The provided sources do not cover this topic.
-     * {"answer":…}}. The leading text isn't valid JSON so a plain convert fails, and without this
-     * the raw envelope would leak into the answer. So on failure we retry against just the embedded
-     * {@code {…}} object before giving up.
+     * <p>Recovery: the model sometimes prepends prose to the JSON envelope (most visibly on
+     * refusals), so on failure we retry against just the embedded {@code {…}} object before giving
+     * up.
      */
     public ParsedAnswer parse(ChatResponse response) {
         var result = response.getResult();

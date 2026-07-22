@@ -230,11 +230,21 @@ gcloud iam service-accounts add-iam-policy-binding $SA --role=roles/iam.workload
   --member="principalSet://iam.googleapis.com/projects/$PNUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
 ```
 
-Then set two GitHub repo **Variables** (Settings → Secrets and variables → Actions → Variables) that
-[deploy.yml](../.github/workflows/deploy.yml) reads:
+Then set the GitHub repo **Variables** (Settings → Secrets and variables → Actions → Variables) that
+[deploy.yml](../.github/workflows/deploy.yml) reads. Every account-specific value lives here, so the
+workflow itself commits no project id, URL or account name:
 
 - `WIF_PROVIDER=projects/$PNUM/locations/global/workloadIdentityPools/github/providers/github`
 - `DEPLOYER_SA=devrag-deployer@$PROJECT.iam.gserviceaccount.com`
+- `PROJECT_ID=$PROJECT` — the GCP project the images and services live in
+- `API_BASE_URL=https://<api-host>` — baked into the UI bundle, and set on the API as
+  `APP_PUBLIC_URL` for the OpenAPI server list
+- `UI_ORIGINS=https://<ui-host-a>,https://<ui-host-b>` — comma-separated; Cloud Run answers at two
+  URL formats and the browser sends whichever it loaded from, so both must be allowed or the
+  `/api/**` preflight returns 403
+
+A missing variable expands to an empty string rather than failing loudly — if a deploy succeeds but
+the UI 403s on `/api/**`, check `UI_ORIGINS` first.
 
 ### Managed services + secrets
 
@@ -291,19 +301,77 @@ curl -s -X DELETE "https://$QH:6333/collections/devrag_drama_1536" -H "api-key: 
 
 **Filter payload indexes.** Cloud Qdrant runs in strict mode: a filtered query on an un-indexed field
 is rejected (`INVALID_ARGUMENT: Index required`). The app auto-creates the `character`/`act`/`scene`/
-`sensitivity` keyword indexes (`CorpusVectorStores.ensureFilterIndexes`, `wait=true`) the first time it
-builds that corpus's store — so a **fresh deploy/restart recreates them automatically**. You only need
-to recreate them by hand if you dropped the collection **while `devrag-api` was running and had already
-cached that store** (the cached store won't re-run the creation). Either restart `devrag-api`, or:
+`sensitivity`/`play` keyword indexes (`CorpusVectorStores.ensureFilterIndexes`, canonical list =
+`HybridSchema.FILTER_FIELDS`, `wait=true`) the first time it
+builds that corpus's store — so on the **dense** serve path a fresh deploy/restart recreates them.
+You need to recreate them by hand if you dropped the collection **while `devrag-api` was running and
+had already cached that store** (the cached store won't re-run the creation) — restart `devrag-api`,
+or run the loop below.
+
+> ⚠️ **Hybrid-served corpora (`_h`) do NOT auto-create indexes at serve time.** The auto-create runs
+> only on the dense serve path (`CorpusVectorStores`) and at **ingest** (`HybridSchema.ensure`). The
+> hybrid serve path (`QdrantRetrievalService.retrieveHybrid`) queries the `_h` collection directly
+> and creates nothing. So a filter field **added to `FILTER_FIELDS` after the last ingest** (e.g.
+> `play`, 2026-07-13) has no index on an already-serving `_h` collection → **every query filtering on
+> it 500s** until you create it by hand or re-ingest. Verified live: both `devrag_drama_1536` and
+> `devrag_drama_1536_h` served with `[act, character, scene, sensitivity]` and no `play` → all
+> explicit-drama queries 500'd. Fix = create the index on **both** the dense and `_h` collections:
 
 ```bash
-for f in character act scene sensitivity; do
-  curl -s -X PUT "https://$QH:6333/collections/devrag_drama_1536/index" -H "api-key: $QK" \
-    -H "Content-Type: application/json" -d "{\"field_name\":\"$f\",\"field_schema\":\"keyword\"}"; echo
+for C in devrag_drama_1536 devrag_drama_1536_h; do
+  for f in character act scene sensitivity play; do
+    curl -s -X PUT "https://$QH:6333/collections/$C/index?wait=true" -H "api-key: $QK" \
+      -H "Content-Type: application/json" -d "{\"field_name\":\"$f\",\"field_schema\":\"keyword\"}"; echo
+  done
 done
 ```
 
 (Local Qdrant is non-strict — unindexed filtering still works, just slower, so this is cloud-only.)
+
+### Cloud ops quick reference
+
+Day-2 operations on the running `devrag-api` service — no redeploy needed. The API origin is
+committed in exactly one place, `API_BASE_URL` in `.github/workflows/deploy.yml`; read it from the
+running service rather than pasting it, so this runbook can't drift:
+
+```bash
+API=$(gcloud run services describe devrag-api --region europe-west1 --format='value(status.url)')
+
+# Scaling
+gcloud run services update devrag-api --region=europe-west1 \
+  --min-instances=0 --max-instances=3
+
+# Inspect current env vars
+gcloud run services describe devrag-api --region europe-west1 \
+  --format='value(spec.template.spec.containers[0].env)'
+
+# Flip serving profile to include MCP-over-HTTP
+gcloud run services update devrag-api --region europe-west1 \
+  --update-env-vars="^@^SPRING_PROFILES_ACTIVE=cloud,mcp-http"
+
+# Cloud MCP smoke (expect the MCP handshake headers, not a 404)
+curl -sS -i "$API/mcp"
+```
+
+Cloud Logging query (Logs Explorer):
+
+```
+resource.type = "cloud_run_revision"
+resource.labels.service_name = "devrag-api"
+resource.labels.location = "europe-west1"
+jsonPayload.logger_name=("com.devrag.api.QueryController" OR "com.devrag.api.mcp.AnswerQuestionMcpTool")
+severity>=DEFAULT
+```
+
+RAG tuning without a redeploy (env vars outrank the YAML) + revert:
+
+```bash
+gcloud run services update devrag-api --region europe-west1 --update-env-vars \
+APP_RAG_MULTIHOP_POST_FUSION_CAP=20,APP_RAG_MULTIHOP_PER_SUB_TOP_K=8,APP_RAG_ROUTER_TOP_K_SPECIFIC=15,APP_RAG_ROUTER_TOP_K_BROAD=15,APP_RAG_TOP_K=15
+# Revert: --remove-env-vars APP_RAG_MULTIHOP_POST_FUSION_CAP,APP_RAG_MULTIHOP_PER_SUB_TOP_K,APP_RAG_ROUTER_TOP_K_SPECIFIC,APP_RAG_ROUTER_TOP_K_BROAD,APP_RAG_TOP_K
+```
+
+Code defaults live in the application YAML (serving top-k / fuse cap raised to 12 in commit `caf3ef1`); these env vars are for temporary experiments and outrank the YAML.
 
 ### CORS (the UI origin)
 
@@ -313,8 +381,10 @@ the API must allow **both** or the `/api/**` preflight returns `403`. `CORS_ALLO
 comma-separated list (`CorsConfig` splits it); the deploy sets both. To adjust without a full redeploy:
 
 ```bash
+# Both origins the UI is reachable at — the same value as the UI_ORIGINS repo variable.
+UI=$(gcloud run services describe devrag-ui --region europe-west1 --format='value(status.url)')
 gcloud run services update devrag-api --region=europe-west1 \
-  --update-env-vars="^@^CORS_ALLOWED_ORIGIN=https://devrag-ui-nc3qcvjf2a-ew.a.run.app,https://devrag-ui-732061617886.europe-west1.run.app"
+  --update-env-vars="^@^CORS_ALLOWED_ORIGIN=${UI},https://devrag-ui-<projectNumber>.europe-west1.run.app"
 ```
 (`^@^` is gcloud's alternate delimiter, so the comma stays *inside* the value.)
 

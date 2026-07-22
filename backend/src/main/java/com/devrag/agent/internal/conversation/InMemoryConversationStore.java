@@ -13,8 +13,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Off-{@code cloud} conversation metadata store — a process-local map, the counterpart to {@code
- * InMemoryChatMemoryRepository} (ADR-016). Lost on restart by design (Cloud Run durability is the
- * {@code cloud}/Redis story); fine for local dev and tests.
+ * InMemoryChatMemoryRepository}. Lost on restart by design (durability is the {@code cloud}/Redis
+ * story); fine for local dev and tests.
  */
 @Component
 @Profile("!cloud")
@@ -29,19 +29,16 @@ class InMemoryConversationStore implements ConversationStore {
 
     @Override
     public boolean upsert(String browserId, String conversationId) {
-        var created = new boolean[1];
-        byConversation.compute(
+        long now = System.currentTimeMillis();
+        var existing =
+                byConversation.putIfAbsent(conversationId, new Entry(browserId, null, now, now));
+        if (existing == null) {
+            return true; // first turn
+        }
+        byConversation.put(
                 conversationId,
-                (id, existing) -> {
-                    long now = System.currentTimeMillis();
-                    if (existing == null) {
-                        created[0] = true;
-                        return new Entry(browserId, null, now, now);
-                    }
-                    return new Entry(
-                            existing.browserId(), existing.title(), existing.createdAt(), now);
-                });
-        return created[0];
+                new Entry(existing.browserId(), existing.title(), existing.createdAt(), now));
+        return false;
     }
 
     @Override
@@ -58,15 +55,17 @@ class InMemoryConversationStore implements ConversationStore {
     public List<ConversationSummary> list(String browserId) {
         return byConversation.entrySet().stream()
                 .filter(e -> e.getValue().browserId().equals(browserId))
-                .sorted(
-                        Comparator.comparingLong(
-                                        (Map.Entry<String, Entry> e) -> e.getValue().updatedAt())
-                                .reversed())
-                .map(
-                        e ->
-                                new ConversationSummary(
-                                        e.getKey(), e.getValue().title(), e.getValue().updatedAt()))
+                .sorted(Comparator.comparingLong(InMemoryConversationStore::updatedAt).reversed())
+                .map(InMemoryConversationStore::toSummary)
                 .toList();
+    }
+
+    private static long updatedAt(Map.Entry<String, Entry> e) {
+        return e.getValue().updatedAt();
+    }
+
+    private static ConversationSummary toSummary(Map.Entry<String, Entry> e) {
+        return new ConversationSummary(e.getKey(), e.getValue().title(), e.getValue().updatedAt());
     }
 
     @Override

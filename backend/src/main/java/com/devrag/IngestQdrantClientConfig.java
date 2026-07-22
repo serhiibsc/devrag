@@ -14,18 +14,16 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 /**
- * Hardened Qdrant gRPC client for the bulk-ingest path only ({@code produce}/{@code consume}
- * profiles). Cloud Qdrant sits behind a load balancer that idle-kills / recycles a long-lived gRPC
- * channel; under sustained ingest write-load the channel ends up shut down and every subsequent
- * upsert fails with {@code UNAVAILABLE: Channel shutdown invoked} (the serving path never sees it —
- * one query at a time doesn't stress the channel). The default client Spring AI builds has no
- * keepalive, so the connection is torn down and not re-established. Here we build the channel
- * ourselves with keepalive pings + a long idle timeout so it stays warm through the whole run.
+ * Hardened Qdrant gRPC client for the bulk-ingest path only ({@code produce}/{@code consume}).
+ * Cloud Qdrant's load balancer idle-kills a long-lived gRPC channel; under sustained ingest
+ * write-load the default (keepalive-less) client's channel shuts down and every upsert fails with
+ * {@code UNAVAILABLE: Channel shutdown invoked} (serving never sees it — one query at a time
+ * doesn't stress the channel). So we build the channel ourselves with keepalive pings + a long idle
+ * timeout.
  *
- * <p>{@code @Profile("produce","consume")}-gated, so it only exists during ingest: Spring AI's
- * {@code @ConditionalOnMissingBean} client backs off here, and the serving / eval / deployed paths
- * keep the stock client untouched. The connection settings mirror the same {@code
- * spring.ai.vectorstore.qdrant.*} properties Spring AI reads.
+ * <p>Profile-gated to ingest, so Spring AI's {@code @ConditionalOnMissingBean} client backs off
+ * only here; serving/eval/deployed keep the stock client. Settings mirror the {@code
+ * spring.ai.vectorstore.qdrant.*} properties.
  */
 @Configuration
 @Profile({"produce", "consume"})

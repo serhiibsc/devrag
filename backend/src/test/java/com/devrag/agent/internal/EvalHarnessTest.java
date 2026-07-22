@@ -2,7 +2,6 @@ package com.devrag.agent.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.devrag.DevRagApplication;
 import com.devrag.agent.RagService;
 import com.devrag.agent.RoutingKeys;
 import com.devrag.agent.internal.routing.PreRetrievalPlanner;
@@ -15,12 +14,13 @@ import com.devrag.eval.EvalQuestionLoader;
 import com.devrag.eval.EvalVariant;
 import com.devrag.eval.ReportMeta;
 import com.devrag.eval.ResultsWriter;
-import java.nio.file.Files;
+import com.devrag.testsupport.EvalTestSupport;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -37,7 +37,6 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
@@ -247,8 +246,7 @@ class EvalHarnessTest {
     }
 
     private static Path experimentsDir() {
-        // goldenSet() = .../docs/eval/questions.yaml → .../docs → .../docs/experiments
-        return goldenSet().getParent().getParent().resolve("experiments");
+        return EvalTestSupport.experimentsDir();
     }
 
     /**
@@ -443,35 +441,17 @@ class EvalHarnessTest {
     }
 
     private static ConfigurableApplicationContext boot(ContextKey key) {
-        return new SpringApplicationBuilder(DevRagApplication.class)
-                // `eval` activates EvalEvaluatorsConfig (faithfulness/relevance judges, ADR-018):
-                // they are profile-gated so prod/smoke boots stay inert. Composes with the
-                // embedding
-                // profile (local/localai).
-                .profiles(key.profile(), "eval")
-                .properties(
-                        "spring.main.web-application-type=none",
-                        "app.rag.router.enabled=" + key.router(),
-                        "app.rag.multihop.enabled=" + key.multihop(),
-                        // Eval-only: Recall@K / MRR are ranking metrics and must see the true
-                        // top-k.
-                        // The prod 0.5 floor is OpenAI-calibrated; applied to all-minilm-384 (lower
-                        // score range) it near-empties retrieval and confounds the embedding axis.
-                        // Prod keeps 0.5 (a precision guard); the eval measures depth, not
-                        // precision.
-                        "app.rag.similarity-threshold=0")
-                .run();
+        // `eval` activates EvalEvaluatorsConfig (faithfulness/relevance judges); profile-gated so
+        // prod/smoke boots stay inert. Composes with the embedding profile (local/localai).
+        return EvalTestSupport.bootEval(
+                List.of(key.profile(), "eval"),
+                Map.of(
+                        "app.rag.router.enabled", String.valueOf(key.router()),
+                        "app.rag.multihop.enabled", String.valueOf(key.multihop())));
     }
 
     /** Repo-root doc artifact; tests run from backend/, so walk up to find it. */
     private static Path goldenSet() {
-        var start = Path.of("").toAbsolutePath();
-        for (Path p = start; p != null; p = p.getParent()) {
-            var candidate = p.resolve("docs/eval/questions.yaml");
-            if (Files.isRegularFile(candidate)) {
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("docs/eval/questions.yaml not found from " + start);
+        return EvalTestSupport.locate("docs/eval/questions.yaml");
     }
 }

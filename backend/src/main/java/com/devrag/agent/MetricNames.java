@@ -1,10 +1,8 @@
 package com.devrag.agent;
 
 /**
- * Micrometer metric names for the query path (ADR-018). Centralized so each timer/summary
- * identifier is defined once rather than repeated as a string literal across {@link RagService} and
- * the {@code internal} retriever. Same named-interface placement rationale as {@link MetricsKeys}:
- * both {@code agent} and {@code agent.internal} reference it without piercing the module boundary.
+ * Micrometer metric names for the query path. Centralized so each timer identifier is defined once
+ * rather than repeated across {@link RagService} and the {@code internal} retriever.
  */
 public final class MetricNames {
 

@@ -6,15 +6,10 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Ingestion-stage counters (I8). One low-cardinality counter per pipeline stage — no per-chunk
- * tags, so cardinality stays flat regardless of corpus size. Each increment lives in the bean where
- * its stage runs (Chunker → parsed, ChunkProducer → published, VectorStoreWriter → embed call +
- * write, ChunkProcessor → embedded, DLT recoverer → dlt). Because the embed/write path is the
- * shared {@link com.devrag.ingestion.ChunkProcessor} chain, the sync (IngestRunner) and async
- * (Kafka consumer) triggers share one count instead of double-counting.
- *
- * <p>Names follow the project {@code devrag.<area>.<stage>} convention (cf. {@code devrag.rag.*});
- * the Prometheus registry renders them as {@code devrag_ingest_*_total}.
+ * Ingestion-stage counters — one low-cardinality counter per pipeline stage (no per-chunk tags).
+ * The sync and async triggers share the {@link com.devrag.ingestion.ChunkProcessor} chain, so
+ * embed/write counts aren't doubled. Names follow {@code devrag.<area>.<stage>} → {@code
+ * devrag_ingest_*_total}.
  */
 @Component
 @Profile({"produce", "consume"})

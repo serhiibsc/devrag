@@ -4,6 +4,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.servers.Server;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -13,6 +14,14 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 class OpenApiConfig {
+
+    private static final String LOCAL_URL = "http://localhost:8080";
+
+    private final String publicUrl;
+
+    OpenApiConfig(@Value("${app.public-url}") String publicUrl) {
+        this.publicUrl = publicUrl;
+    }
 
     @Bean
     OpenAPI devragOpenApi() {
@@ -27,11 +36,18 @@ class OpenApiConfig {
                                                 + " engine is exposed as an MCP server (stdio +"
                                                 + " Streamable HTTP).")
                                 .version("1.0.1"))
-                .servers(
-                        List.of(
-                                new Server()
-                                        .url("https://devrag-api-nc3qcvjf2a-ew.a.run.app")
-                                        .description("Cloud Run (production)"),
-                                new Server().url("http://localhost:8080").description("Local")));
+                .servers(servers());
+    }
+
+    /**
+     * The deployed origin comes from {@code app.public-url} (env-injected on Cloud Run), so no
+     * deployment URL is hardcoded here. Off-cloud it defaults to the local server, which would
+     * otherwise be listed twice.
+     */
+    private List<Server> servers() {
+        var local = new Server().url(LOCAL_URL).description("Local");
+        return LOCAL_URL.equals(publicUrl)
+                ? List.of(local)
+                : List.of(new Server().url(publicUrl).description("Cloud Run (production)"), local);
     }
 }

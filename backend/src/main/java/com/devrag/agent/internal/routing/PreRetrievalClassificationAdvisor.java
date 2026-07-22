@@ -15,22 +15,14 @@ import org.springframework.ai.rag.Query;
 import org.springframework.stereotype.Component;
 
 /**
- * Pre-retrieval advisor. Runs before RAA ({@link #CLASSIFY_ORDER} &lt; RAA's 0). Delegates the
- * routing/decomposition decision to {@link PreRetrievalPlanner} and writes the resulting context
- * entries into the request's advisor context, which RAA propagates to the retriever — Spring AI's
- * native inter-advisor seam.
+ * Pre-retrieval advisor: runs before RAA, delegates the routing/decomposition decision to {@link
+ * PreRetrievalPlanner}, and writes the resulting context entries into the request's advisor context
+ * for RAA to propagate to the retriever.
  *
- * <p>This class owns the pooled-thread lifecycle concerns the pure planner stays clear of: it
- * mirrors the decision into MDC in {@code before()} and clears it in {@code after()} (tomcat
- * threads are pooled, so {@code routing.*}/{@code multihop.*} from request N must not leak into
- * N+1's logs). {@code DevRagApplication} registers the keys for Reactor propagation onto RAA's
- * {@code ai-advisor-N} executor.
- *
- * <p>Cleanup is belt-and-suspenders: {@code before()} also clears the keys <em>on entry</em> before
- * mirroring. If a prior request's chain threw, its {@code after()} is skipped and stale keys remain
- * on this pooled thread; because {@code topK}/{@code label} are mirrored only-when-present, an
- * absent key this request would otherwise inherit the previous value. Clearing on entry makes each
- * request self-healing regardless of how the previous one terminated.
+ * <p>Owns the pooled-thread MDC lifecycle the pure planner stays clear of: mirrors the decision to
+ * MDC in {@code before()}, clears it in {@code after()}, and re-clears on entry — so a prior
+ * request whose {@code after()} was skipped (its chain threw) can't leak {@code routing.*} into
+ * this one's logs.
  */
 @Slf4j
 @Component
@@ -42,24 +34,19 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
         this.planner = planner;
     }
 
-    /**
-     * Runs before RAA ({@link AdvisorOrders#RETRIEVAL_AUGMENTATION}); see {@link AdvisorOrders}.
-     */
+    /** Runs before RAA; see {@link AdvisorOrders}. */
     @Override
     public int getOrder() {
         return AdvisorOrders.CLASSIFICATION;
     }
 
-    // Spring AI interop: Query.builder().context() wants Map<String,Object> but request.context()
-    // is
-    // Map<String,@Nullable Object>, and getUserMessage().getText() is @Nullable — framework-API
-    // nullability NullAway can't reconcile at this seam.
+    // Spring AI seam: context() is Map<String,@Nullable Object> and getText() is @Nullable —
+    // framework nullability NullAway can't reconcile here.
     @SuppressWarnings("NullAway")
     @Override
     public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
-        // Classify/decompose the rewritten standalone query when the contextualizer produced one
-        // (CTX_RETRIEVAL_QUERY), else the verbatim user message — mirrors the RAA query transformer
-        // so retrieval and routing run on the same resolved question (verbatim-memory decouple).
+        // Route on the rewritten standalone query when the contextualizer produced one, else the
+        // verbatim user message — so routing and retrieval run on the same resolved question.
         var rewritten = request.context().get(RoutingKeys.CTX_RETRIEVAL_QUERY);
         String text =
                 rewritten instanceof String standalone && !standalone.isBlank()
@@ -70,30 +57,17 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
         var ctx = new HashMap<String, Object>(request.context());
         ctx.putAll(planner.plan(query));
         mirrorToMdc(ctx);
-
         return request.mutate().context(ctx).build();
     }
 
-    /**
-     * Mirrors the resolved context into MDC. {@code routing.source} is always set; {@code topK} /
-     * {@code label} are mirrored only when present (absent in the default / explicit branches);
-     * {@code subQueryCount} defaults to {@code 0} when multi-hop is globally disabled (no context
-     * entry) — reproducing the pre-extraction MDC exactly.
-     */
     private static void mirrorToMdc(Map<String, Object> ctx) {
-        // Clear on entry: a prior request whose after() was skipped (exception in the chain) may
-        // have left stale routing.*/multihop.* on this pooled thread, and mirrorIfPresent would not
-        // overwrite an absent key — leaking the previous value into this request's logs.
-        clearMdc();
-
-        var ctxSourceValue = String.valueOf(ctx.get(RoutingKeys.CTX_SOURCE));
-        var ctxSubQueryCountValue =
-                String.valueOf(ctx.getOrDefault(MultihopKeys.CTX_SUB_QUERY_COUNT, 0));
-
-        MDC.put(RoutingKeys.CTX_SOURCE, ctxSourceValue);
+        clearMdc(); // a prior request whose after() was skipped may have left stale keys here
+        MDC.put(RoutingKeys.CTX_SOURCE, String.valueOf(ctx.get(RoutingKeys.CTX_SOURCE)));
         mirrorIfPresent(ctx, RoutingKeys.CTX_TOP_K);
         mirrorIfPresent(ctx, RoutingKeys.CTX_LABEL);
-        MDC.put(MultihopKeys.CTX_SUB_QUERY_COUNT, ctxSubQueryCountValue);
+        MDC.put(
+                MultihopKeys.CTX_SUB_QUERY_COUNT,
+                String.valueOf(ctx.getOrDefault(MultihopKeys.CTX_SUB_QUERY_COUNT, 0)));
     }
 
     private static void mirrorIfPresent(Map<String, Object> ctx, String key) {
@@ -104,12 +78,12 @@ public class PreRetrievalClassificationAdvisor implements BaseAdvisor {
     }
 
     @Override
-    public ChatClientResponse after(ChatClientResponse chatClientResponse, AdvisorChain chain) {
+    public ChatClientResponse after(ChatClientResponse response, AdvisorChain chain) {
         clearMdc();
-        return chatClientResponse;
+        return response;
     }
 
-    /** Removes every routing and multihop MDC key this advisor (and the retriever) may have set. */
+    /** Removes every routing/multihop MDC key this advisor and the retriever may have set. */
     private static void clearMdc() {
         MDC.remove(RoutingKeys.CTX_TOP_K);
         MDC.remove(RoutingKeys.CTX_LABEL);

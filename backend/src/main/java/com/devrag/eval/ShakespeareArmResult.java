@@ -1,9 +1,8 @@
 package com.devrag.eval;
 
 /**
- * One arm's aggregated Shakespeare-eval result (ADR-017 §C). An arm is a (model, RAG?) pair; the
- * quality metrics are means over the golden set, scored deterministically against {@link
- * FtlnIndex}.
+ * One arm's aggregated Shakespeare-eval result. An arm is a (model, RAG?) pair; the quality metrics
+ * are means over the golden set, scored deterministically against {@link FtlnIndex}.
  *
  * @param label arm label (e.g. {@code haiku-rag})
  * @param model Anthropic model id used for the answer call

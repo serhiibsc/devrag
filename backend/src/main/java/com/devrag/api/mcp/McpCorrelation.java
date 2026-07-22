@@ -8,9 +8,9 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 
 /**
- * Shared correlation-ID handling for MCP tools (ADR-012 D12.5). Keeps the {@code @McpTool} starter
- * path and the bare-SDK handler path structurally identical: both read {@code _meta.correlationId},
- * fall back to a generated UUID, and bracket the work in MDC try/finally.
+ * Shared correlation-ID handling for MCP tools. Keeps the {@code @McpTool} starter path and the
+ * bare-SDK handler path identical: both read {@code _meta.correlationId}, fall back to a generated
+ * UUID, and bracket the work in MDC try/finally.
  */
 final class McpCorrelation {
 

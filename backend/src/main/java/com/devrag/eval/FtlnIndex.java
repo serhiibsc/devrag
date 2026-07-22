@@ -1,5 +1,7 @@
 package com.devrag.eval;
 
+import com.devrag.common.tei.TeiPlayReader;
+import com.devrag.common.tei.TeiSpeech;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -7,27 +9,19 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import javax.xml.stream.XMLInputFactory;
-import javax.xml.stream.XMLStreamConstants;
-import javax.xml.stream.XMLStreamException;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Ground-truth lookup from a Folger Through Line Number to that speech's canonical text, built by
- * re-parsing the committed TEI (the same {@code <sp>} → first {@code <milestone unit="ftln">} +
- * {@code <w>/<c>/<pc>} extraction the ingest parser uses). The Shakespeare eval checks each arm's
- * cited line against this index deterministically — the axis where RAG provably beats a model
- * answering from memory.
+ * Ground-truth lookup from a Folger Through Line Number to that speech's canonical text, re-read
+ * through the shared {@link TeiPlayReader} — the SAME extraction the ingest parser uses (the {@code
+ * common :: tei} byte-identity contract), so each arm's cited line is scored against exactly what
+ * was indexed.
  *
- * <p><b>Keyed by (play, FTLN).</b> Each play numbers its FTLNs from 1, so an FTLN is only unique
- * <em>within</em> a play — the index nests {@code play → ftln → speech}. Standalone (no ingestion-
- * module dependency), namespace-aware StAX, no regex. Because {@code ftln_start} is the
- * <em>speech-head</em> FTLN, a lookup returns the whole speech; citation accuracy is therefore "the
- * cited speech contains the quoted span", not line-exact (matching how the corpus is chunked).
+ * <p>Keyed by (play, FTLN): each play numbers FTLNs from 1, so an FTLN is unique only within a
+ * play. {@code ftln_start} is the speech-head FTLN, so a lookup returns the whole speech — citation
+ * accuracy is "the cited speech contains the quoted span", not line-exact.
  */
 public final class FtlnIndex {
-
-    private static final String XML_NS = "http://www.w3.org/XML/1998/namespace";
 
     private final Map<String, Map<Integer, String>> byPlay;
 
@@ -65,11 +59,8 @@ public final class FtlnIndex {
     }
 
     /**
-     * Whether {@code quote} appears verbatim in <em>any</em> speech of {@code play} — the
-     * anti-hallucination check: a real line, regardless of whether the citation points at it. A
-     * model answering from memory scores high here (it knows the words) yet low on citation
-     * accuracy (it invents the FTLN); RAG closes that gap. Normalization-tolerant
-     * (case/curly/whitespace).
+     * Whether {@code quote} appears verbatim in any speech of {@code play} — the anti-hallucination
+     * check (a real line, regardless of whether the citation points at it). Normalization-tolerant.
      */
     public boolean quoteAppearsInPlay(@Nullable String play, @Nullable String quote) {
         if (play == null || quote == null || quote.isBlank()) {
@@ -108,89 +99,17 @@ public final class FtlnIndex {
     record ParsedPlay(String play, Map<Integer, String> speeches) {}
 
     static ParsedPlay parse(InputStream in) {
-        try {
-            return doParse(in);
-        } catch (XMLStreamException e) {
-            throw new IllegalStateException("FTLN index parse failed", e);
-        }
-    }
-
-    private static ParsedPlay doParse(InputStream in) throws XMLStreamException {
-        var factory = XMLInputFactory.newInstance();
-        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-        var r = factory.createXMLStreamReader(in);
-
-        var out = new HashMap<Integer, String>();
-        String play = "unknown";
-        boolean titleSeen = false;
-        boolean inSp = false;
-        boolean inSpeaker = false;
-        boolean inLeaf = false;
-        Integer ftln = null;
-        var text = new StringBuilder();
-
-        while (r.hasNext()) {
-            int event = r.next();
-            if (event == XMLStreamConstants.START_ELEMENT) {
-                switch (r.getLocalName()) {
-                    case "title" -> {
-                        if (!titleSeen) {
-                            play = r.getElementText().strip();
-                            titleSeen = true;
-                        }
-                    }
-                    case "sp" -> {
-                        inSp = true;
-                        inSpeaker = false;
-                        ftln = null;
-                        text.setLength(0);
-                    }
-                    case "speaker" -> inSpeaker = true;
-                    case "milestone" -> {
-                        if (inSp
-                                && ftln == null
-                                && "ftln".equals(r.getAttributeValue(null, "unit"))) {
-                            ftln = parseFtln(r.getAttributeValue(XML_NS, "id"));
-                        }
-                    }
-                    case "w", "c", "pc" -> inLeaf = inSp && !inSpeaker;
-                    default -> {
-                        // structural
-                    }
-                }
-            } else if (event == XMLStreamConstants.CHARACTERS && inLeaf) {
-                text.append(r.getText());
-            } else if (event == XMLStreamConstants.END_ELEMENT) {
-                switch (r.getLocalName()) {
-                    case "w", "c", "pc" -> inLeaf = false;
-                    case "speaker" -> inSpeaker = false;
-                    case "sp" -> {
-                        var body = text.toString().strip();
-                        if (ftln != null && !body.isEmpty()) {
-                            out.put(ftln, body);
-                        }
-                        inSp = false;
-                    }
-                    default -> {
-                        // structural
-                    }
+        var read = TeiPlayReader.read(in);
+        var speeches = new HashMap<Integer, String>();
+        for (var node : read.nodes()) {
+            if (node instanceof TeiSpeech sp) {
+                var ftln = sp.headFtln();
+                if (ftln != null && !sp.text().isEmpty()) {
+                    speeches.put(ftln, sp.text());
                 }
             }
         }
-        r.close();
-        return new ParsedPlay(play, out);
-    }
-
-    private static @Nullable Integer parseFtln(@Nullable String xmlId) {
-        if (xmlId == null) {
-            return null;
-        }
-        int dash = xmlId.lastIndexOf('-');
-        try {
-            return Integer.parseInt(dash >= 0 ? xmlId.substring(dash + 1) : xmlId);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        var title = read.title();
+        return new ParsedPlay(title != null ? title : "unknown", speeches);
     }
 }

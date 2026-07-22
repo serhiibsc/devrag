@@ -4,8 +4,11 @@ import com.devrag.agent.internal.Prompts;
 import com.devrag.agent.internal.answer.LlmAnswerParser;
 import com.devrag.agent.internal.answer.RagMetrics;
 import com.devrag.agent.internal.answer.RagPromptBuilder;
+import com.devrag.agent.internal.answer.ResponseDocuments;
 import com.devrag.agent.internal.answer.SseAnswerStreamer;
 import com.devrag.agent.internal.citation.CitationHydrator;
+import com.devrag.common.Citation;
+import com.devrag.common.CorpusIds;
 import com.devrag.common.Mdc;
 import com.devrag.common.MultihopMetadata;
 import com.devrag.common.QueryRequest;
@@ -13,6 +16,7 @@ import com.devrag.common.QueryResponse;
 import com.devrag.common.ResponseMetadata;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -22,7 +26,6 @@ import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.codec.ServerSentEvent;
@@ -91,33 +94,77 @@ public class RagService {
      * never supplies a session id — is always stateless.
      */
     public QueryResponse answer(QueryRequest request, ChatClient client) {
-        // Documents come back via ChatResponse metadata; the multi-hop summary AND the retrieval
-        // timing ride the ChatClientResponse advisor context (the retriever writes them, RAA
-        // preserves them onto the response context).
         var built = promptBuilder.build(request, client, systemPrompt);
         var rag = timed(() -> built.spec().call().chatClientResponse());
         var clientResponse = rag.value();
-        var chatResponse = java.util.Objects.requireNonNull(clientResponse.chatResponse());
-        var documents = extractDocuments(chatResponse);
+        var chatResponse = Objects.requireNonNull(clientResponse.chatResponse());
+        var documents = ResponseDocuments.of(chatResponse);
         var parsed = parser.parse(chatResponse);
         var hydration =
                 timed(
                         () ->
                                 citationHydrator.hydrate(
                                         parsed.citedSourceIndices(), documents, parsed.answer()));
-        var multihop = multihopMetadataOf(clientResponse.context());
 
-        // Query-path timers (ADR-018). totalMs = the full advised call; retrievalMs is measured in
-        // the @Primary retriever and read back here; llmMs is the remainder.
-        long totalMs = rag.millis();
-        long retrievalMs = retrievalMsOf(clientResponse.context());
+        var queryId = correlationId();
+        var metadata =
+                responseMetadata(
+                        request,
+                        built,
+                        clientResponse.context(),
+                        chatResponse,
+                        documents,
+                        parsed.warnings(),
+                        rag.millis());
+        logAnswer(queryId, documents, hydration, rag.millis(), metadata);
+        return new QueryResponse(queryId, parsed.answer(), hydration.value(), metadata);
+    }
+
+    /** Delimited SSE streaming; delegated to {@link SseAnswerStreamer}. */
+    public Flux<ServerSentEvent<String>> streamAnswer(QueryRequest request, ChatClient client) {
+        return sseStreamer.stream(request, client);
+    }
+
+    /**
+     * Derives the query-path timers (ADR-018), records them, and assembles {@link
+     * ResponseMetadata}. {@code retrievalMs} is measured in the {@code @Primary} retriever and read
+     * back from the advisor context; {@code llmMs} is the remainder of the full advised call.
+     */
+    private ResponseMetadata responseMetadata(
+            QueryRequest request,
+            RagPromptBuilder.BuiltPrompt built,
+            Map<String, ?> context,
+            ChatResponse chatResponse,
+            List<Document> documents,
+            List<String> warnings,
+            long totalMs) {
+        long retrievalMs = retrievalMsOf(context);
         long llmMs = Math.max(0, totalMs - retrievalMs);
-        var routing = routingLabelOf(clientResponse.context());
+        var routing = routingLabelOf(context);
         metrics.recordTotal(totalMs, routing);
         metrics.recordLlm(llmMs, routing);
         var tokens = metrics.recordTokens(chatResponse);
+        return new ResponseMetadata(
+                model,
+                documents.size(),
+                retrievalMs,
+                llmMs,
+                tokens.input(),
+                tokens.output(),
+                quarkusRefOf(documents),
+                warnings,
+                multihopMetadataOf(context),
+                built.interpretedQuery(),
+                built.inferredFilter(),
+                usedCorporaOf(request, documents));
+    }
 
-        var queryId = correlationId();
+    private static void logAnswer(
+            String queryId,
+            List<Document> documents,
+            Timed<List<Citation>> hydration,
+            long totalMs,
+            ResponseMetadata metadata) {
         log.debug(
                 "answer queryId={} chunks={} citations={} totalMs={} retrievalMs={} llmMs={}"
                         + " hydrationMs={} multihop={}",
@@ -125,32 +172,10 @@ public class RagService {
                 documents.size(),
                 hydration.value().size(),
                 totalMs,
-                retrievalMs,
-                llmMs,
+                metadata.retrievalMs(),
+                metadata.llmMs(),
                 hydration.millis(),
-                multihop != null);
-
-        return new QueryResponse(
-                queryId,
-                parsed.answer(),
-                hydration.value(),
-                new ResponseMetadata(
-                        model,
-                        documents.size(),
-                        retrievalMs,
-                        llmMs,
-                        tokens.input(),
-                        tokens.output(),
-                        quarkusRefOf(documents),
-                        parsed.warnings(),
-                        multihop,
-                        built.interpretedQuery(),
-                        built.inferredFilter()));
-    }
-
-    /** Delimited SSE streaming; delegated to {@link SseAnswerStreamer}. */
-    public Flux<ServerSentEvent<String>> streamAnswer(QueryRequest request, ChatClient client) {
-        return sseStreamer.stream(request, client);
+                metadata.multihop() != null);
     }
 
     // Read-only over the advisor context (Spring AI hands us Map<String, @Nullable Object>); the
@@ -180,16 +205,18 @@ public class RagService {
         return value instanceof Integer i ? i : 0;
     }
 
-    private static List<Document> extractDocuments(@Nullable ChatResponse response) {
-        if (response == null) {
-            return List.of();
+    /**
+     * The distinct corpora that returned grounding chunks this turn — the auto-mode "Sources" chip.
+     * {@code null} outside auto mode (an explicit corpus needs no chip) or when nothing was
+     * retrieved.
+     */
+    private static @Nullable List<String> usedCorporaOf(
+            QueryRequest request, List<Document> documents) {
+        if (!CorpusIds.AUTO.equalsIgnoreCase(request.corpus())) {
+            return null;
         }
-        Object docs =
-                response.getMetadata()
-                        .getOrDefault(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT, List.of());
-        return docs instanceof List<?> list
-                ? list.stream().map(Document.class::cast).toList()
-                : List.of();
+        var corpora = ResponseDocuments.distinctCorpora(documents);
+        return corpora.isEmpty() ? null : corpora;
     }
 
     private String quarkusRefOf(List<Document> documents) {

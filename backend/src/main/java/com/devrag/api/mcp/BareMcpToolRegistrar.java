@@ -2,6 +2,7 @@ package com.devrag.api.mcp;
 
 import com.devrag.agent.RagRetrievalProperties;
 import com.devrag.common.CorpusIds;
+import com.devrag.common.Snippets;
 import com.devrag.retrieval.FilterSpec;
 import com.devrag.retrieval.RetrievalService;
 import com.devrag.retrieval.RetrievedChunk;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,7 +36,9 @@ class BareMcpToolRegistrar {
     private static final String TOOL_DESCRIPTION =
             """
         Search a DevRAG corpus (Quarkus docs or Shakespeare drama) and return the
-        top matching chunks as a JSON array of {title, snippet, url, score, chunk_id}.
+        top matching chunks as a JSON array of {title, snippet, url, score, chunk_id};
+        drama chunks additionally carry {play, character, ftln} (ftln = the Folger
+        Through Line Number of the speech head — the citation anchor).
         Intended for programmatic/multi-hop use; for a synthesized
         natural-language answer use answer_question.""";
 
@@ -51,6 +55,10 @@ class BareMcpToolRegistrar {
     private static final String FIELD_URL = "url";
     private static final String FIELD_SCORE = "score";
     private static final String FIELD_CHUNK_ID = "chunk_id";
+    private static final String FIELD_PLAY = "play";
+    private static final String FIELD_CHARACTER = "character";
+    private static final String FIELD_FTLN = "ftln";
+    private static final String META_FTLN_START = "ftln_start";
 
     private static final String SCHEMA_KEY_TYPE = "type";
     private static final String SCHEMA_KEY_PROPERTIES = "properties";
@@ -59,9 +67,29 @@ class BareMcpToolRegistrar {
     private static final String SCHEMA_TYPE_OBJECT = "object";
     private static final String SCHEMA_TYPE_STRING = "string";
 
+    private static final Map<String, Object> INPUT_SCHEMA =
+            Map.of(
+                    SCHEMA_KEY_TYPE,
+                    SCHEMA_TYPE_OBJECT,
+                    SCHEMA_KEY_PROPERTIES,
+                    Map.of(
+                            ARG_QUERY,
+                            Map.of(
+                                    SCHEMA_KEY_TYPE,
+                                    SCHEMA_TYPE_STRING,
+                                    SCHEMA_KEY_DESCRIPTION,
+                                    ARG_QUERY_DESCRIPTION),
+                            ARG_CORPUS,
+                            Map.of(
+                                    SCHEMA_KEY_TYPE,
+                                    SCHEMA_TYPE_STRING,
+                                    SCHEMA_KEY_DESCRIPTION,
+                                    ARG_CORPUS_DESCRIPTION)),
+                    SCHEMA_KEY_REQUIRED,
+                    List.of(ARG_QUERY));
+
     private static final String META_SOURCE = "source";
     private static final String DEFAULT_TITLE = "Quarkus Documentation";
-    private static final String SNIPPET_TRUNCATED_SUFFIX = "… (truncated)";
     private static final String EMPTY = "";
 
     private final McpSyncServer mcpSyncServer;
@@ -82,33 +110,11 @@ class BareMcpToolRegistrar {
 
     @PostConstruct
     void registerSearchDocs() {
-        var tool = Tool.builder(TOOL_NAME, inputSchema()).description(TOOL_DESCRIPTION).build();
+        var tool = Tool.builder(TOOL_NAME, INPUT_SCHEMA).description(TOOL_DESCRIPTION).build();
         var toolSpec = SyncToolSpecification.builder().tool(tool).callHandler(this::handle).build();
         mcpSyncServer.addTool(toolSpec);
 
         log.info("Registered bare-SDK MCP tool '{}'", TOOL_NAME);
-    }
-
-    private static Map<String, Object> inputSchema() {
-        return Map.of(
-                SCHEMA_KEY_TYPE,
-                SCHEMA_TYPE_OBJECT,
-                SCHEMA_KEY_PROPERTIES,
-                Map.of(
-                        ARG_QUERY,
-                        Map.of(
-                                SCHEMA_KEY_TYPE,
-                                SCHEMA_TYPE_STRING,
-                                SCHEMA_KEY_DESCRIPTION,
-                                ARG_QUERY_DESCRIPTION),
-                        ARG_CORPUS,
-                        Map.of(
-                                SCHEMA_KEY_TYPE,
-                                SCHEMA_TYPE_STRING,
-                                SCHEMA_KEY_DESCRIPTION,
-                                ARG_CORPUS_DESCRIPTION)),
-                SCHEMA_KEY_REQUIRED,
-                List.of(ARG_QUERY));
     }
 
     private CallToolResult handle(McpSyncServerExchange exchange, CallToolRequest request) {
@@ -153,25 +159,30 @@ class BareMcpToolRegistrar {
         return jsonMapper.writeValueAsString(results);
     }
 
-    private static Map<String, Object> toResult(RetrievedChunk chunk, int snippetMax) {
+    static Map<String, Object> toResult(RetrievedChunk chunk, int snippetMax) {
         var meta = chunk.metadata();
         var result = new LinkedHashMap<String, Object>();
 
         result.put(FIELD_TITLE, meta.getOrDefault(FIELD_TITLE, DEFAULT_TITLE));
-        result.put(FIELD_SNIPPET, snippet(chunk.text(), snippetMax));
+        result.put(FIELD_SNIPPET, Snippets.truncate(chunk.text(), snippetMax));
         result.put(FIELD_URL, meta.getOrDefault(META_SOURCE, EMPTY));
         result.put(FIELD_SCORE, chunk.score());
         result.put(FIELD_CHUNK_ID, chunk.id());
+        // Drama citation anchors, server-hydrated from the chunk payload (mirrors Citation.ftln).
+        // Without them an MCP host concludes "FTLN isn't indexed" and fills the gap from its own
+        // memory — the exact laundering anti-pattern search_docs exists to avoid (observed
+        // 2026-07-08: host quoted FTLN 529 "from external scholarship"; the corpus says 531).
+        putIfPresent(result, FIELD_PLAY, meta.get(FIELD_PLAY));
+        putIfPresent(result, FIELD_CHARACTER, meta.get(FIELD_CHARACTER));
+        putIfPresent(result, FIELD_FTLN, meta.get(META_FTLN_START));
 
         return result;
     }
 
-    private static String snippet(String text, int snippetMax) {
-        if (text == null) {
-            return EMPTY;
+    private static void putIfPresent(
+            Map<String, Object> result, String key, @Nullable Object value) {
+        if (value != null) {
+            result.put(key, value);
         }
-        return text.length() <= snippetMax
-                ? text
-                : text.substring(0, snippetMax) + SNIPPET_TRUNCATED_SUFFIX;
     }
 }

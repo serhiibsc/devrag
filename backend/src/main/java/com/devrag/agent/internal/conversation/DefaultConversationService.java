@@ -20,26 +20,19 @@ import org.springframework.stereotype.Service;
 
 /**
  * Profile-agnostic {@link ConversationService} over a profile-gated {@link ConversationStore}
- * (Redis on {@code cloud}, in-memory off it) — the same seam shape as {@code ChatMemory} over
- * {@code ChatMemoryRepository}. Message text is read back from the {@link ChatMemoryRepository}
- * (the single source of truth for turns); the store owns sidebar metadata <em>and</em> per-turn
- * citations, which chat memory does not keep.
+ * (Redis on {@code cloud}, in-memory off it). Message text comes from the {@link
+ * ChatMemoryRepository} (the source of truth for turns); the store owns sidebar metadata and
+ * per-turn citations, which chat memory doesn't keep.
  *
- * <p>Replay stitches the two: the assistant message text (its trailing {@code CITED:} marker
- * stripped) comes from chat memory, its sources from the store. Because the chat-memory window
- * drops the <em>oldest</em> turns, citations are aligned from the back — the most recent assistant
- * messages map to the most recent citation entries. A {@link Caffeine} read-through cache fronts
- * the store lookup so repeated reopens of a conversation don't re-hit Redis; it is invalidated
- * whenever a new turn's citations are recorded or the conversation is deleted.
+ * <p>Replay stitches the two, aligning citations from the back (the memory window drops the oldest
+ * turns). A {@link Caffeine} read-through cache fronts the store lookup, invalidated when a turn's
+ * citations are recorded or the conversation is deleted.
  */
 @Slf4j
 @Service
 class DefaultConversationService implements ConversationService {
 
-    /**
-     * Trailing {@code CITED: [..]} marker the streaming prompt appends (ADR-015); stripped on
-     * replay.
-     */
+    /** Trailing {@code CITED: [..]} marker the streaming prompt appends; stripped on replay. */
     private static final Pattern CITED_LINE = Pattern.compile("\\s*CITED:\\s*\\[[^\\]]*]\\s*$");
 
     private final ConversationStore store;
@@ -65,22 +58,18 @@ class DefaultConversationService implements ConversationService {
         if (browserId.isBlank() || conversationId.isBlank()) {
             return;
         }
-        // Off the answer path entirely: the metadata upsert is cheap but the first-turn title is a
-        // Haiku call, so the whole thing runs on a virtual thread. The sidebar refreshes only after
-        // the (multi-second) answer streams, by which point this has long since landed.
-        Thread.startVirtualThread(
-                () -> {
-                    try {
-                        boolean firstTurn = store.upsert(browserId, conversationId);
-                        if (firstTurn) {
-                            store.setTitleIfAbsent(
-                                    conversationId, titles.titleFor(firstUserMessage));
-                        }
-                    } catch (RuntimeException e) {
-                        log.warn(
-                                "recordTurn failed conv={} err={}", conversationId, e.getMessage());
-                    }
-                });
+        // Off the answer path: the first-turn title is a Haiku call, so run on a virtual thread.
+        Thread.startVirtualThread(() -> upsertTurn(browserId, conversationId, firstUserMessage));
+    }
+
+    private void upsertTurn(String browserId, String conversationId, String firstUserMessage) {
+        try {
+            if (store.upsert(browserId, conversationId)) {
+                store.setTitleIfAbsent(conversationId, titles.titleFor(firstUserMessage));
+            }
+        } catch (RuntimeException e) {
+            log.warn("recordTurn failed conv={} err={}", conversationId, e.getMessage());
+        }
     }
 
     @Override
@@ -109,10 +98,9 @@ class DefaultConversationService implements ConversationService {
         var mem = chatMemory.findByConversationId(conversationId);
         var turnCitations = citationsCache.get(conversationId, store::citations);
 
-        // Back-alignment: windowing drops oldest turns, so the k-th assistant message *from the
-        // end*
-        // pairs with the k-th citation entry from the end. offset ≥ 0 when more citations survive
-        // than messages shown; negative (older-than-persistence turns) leaves the front unsourced.
+        // Back-alignment: the memory window drops oldest turns, so the k-th assistant message from
+        // the end pairs with the k-th citation from the end; a negative offset leaves the front
+        // unsourced.
         long assistantShown = mem.stream().filter(DefaultConversationService::isAssistant).count();
         int offset = turnCitations.size() - (int) assistantShown;
 

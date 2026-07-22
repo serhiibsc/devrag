@@ -84,6 +84,8 @@ function parseFrame(frame: string): SseEvent | null {
       return { type: 'interpreted', query: data.trim() }
     case 'filter':
       return { type: 'filter', label: data.trim() }
+    case 'corpus':
+      return { type: 'corpus', corpora: safeParseStringArray(data) }
     case 'warning':
       return { type: 'warning', message: data.trim() }
     case 'error':
@@ -97,6 +99,15 @@ function safeParseCitations(data: string): Citation[] {
   try {
     const parsed = JSON.parse(data)
     return Array.isArray(parsed) ? (parsed as Citation[]) : []
+  } catch {
+    return []
+  }
+}
+
+function safeParseStringArray(data: string): string[] {
+  try {
+    const parsed = JSON.parse(data)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
   } catch {
     return []
   }

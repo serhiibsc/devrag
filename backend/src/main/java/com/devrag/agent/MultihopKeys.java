@@ -3,7 +3,7 @@ package com.devrag.agent;
 /**
  * Public {@code multihop.*} advisor-context / MDC keys. In the named-interface package (not {@code
  * .internal}) so {@code DevRagApplication} can register them for Reactor propagation without
- * piercing the module boundary — same reason as {@link RoutingKeys} (ADR-013 D13.3).
+ * piercing the module boundary — same reason as {@link RoutingKeys}.
  */
 public final class MultihopKeys {
 

@@ -10,14 +10,12 @@ import org.slf4j.MDC;
 import org.springframework.kafka.listener.RecordInterceptor;
 
 /**
- * Reads the {@link Mdc#CORRELATION_ID} Kafka header and places it into MDC before the listener
- * runs. Removed in afterRecord so it does not leak into threads not associated with this record.
- * Missing header is tolerated — MDC stays unset rather than receiving an artificial ID.
+ * Reads the {@link Mdc#CORRELATION_ID} Kafka header into MDC before the listener runs, and removes
+ * it in afterRecord so it doesn't leak. Missing header → MDC stays unset (no artificial id).
  *
- * <p>{@code @NullMarked} so the type variables {@code K}/{@code V} carry the same non-null bounds
- * as the {@code @NullMarked} {@link RecordInterceptor} interface; the {@code intercept} return
- * stays {@code @Nullable} to honor the supertype contract (returning {@code null} drops the
- * record).
+ * <p>{@code @NullMarked} so {@code K}/{@code V} carry the same non-null bounds as the interface;
+ * the {@code intercept} return stays {@code @Nullable} to honor the supertype (a {@code null} drops
+ * the record).
  */
 @NullMarked
 public class MdcConsumerRecordInterceptor<K, V> implements RecordInterceptor<K, V> {

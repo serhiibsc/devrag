@@ -10,10 +10,10 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Thin facade over the vector write path — all writes must pass through here (invariant 9). Dense
- * corpora write via Spring AI {@code VectorStore.add()}; when {@code ingest.hybrid.enabled=true}
- * the {@link HybridUpsertWriter} bean exists and the write routes to the raw-client named-vector
- * upsert instead (the documented invariant-9 exception — ADR-017 D3).
+ * Thin facade over the vector write path — all writes must pass through here. Dense corpora write
+ * via Spring AI {@code VectorStore.add()}; when {@code ingest.hybrid.enabled=true} the {@link
+ * HybridUpsertWriter} bean exists and the write routes to the raw-client named-vector upsert
+ * instead.
  */
 @Slf4j
 @Component

@@ -20,30 +20,29 @@ import org.springframework.stereotype.Component;
 @Profile({"produce", "consume"})
 public class Chunker {
 
-    /**
-     * Upper bound for {@code ingest.chunk-size}: the largest known embedding window (OpenAI 8191).
-     */
+    /** Largest embedding window (OpenAI 8191) — the {@code ingest.chunk-size} ceiling. */
     private static final int MAX_EMBED_WINDOW = 8192;
 
-    /**
-     * Metadata key holding a content fingerprint of the chunk text (#8). The point id stays stable
-     * ({@code filePath:chunkIndex}), so a re-ingest UPSERTS onto the same point (no orphan); the
-     * fingerprint lets the writer detect an edited chunk and refresh it instead of skipping it.
-     */
+    /** Splitter min chunk size in chars — avoids slivers. */
+    private static final int MIN_CHUNK_SIZE_CHARS = 100;
+
+    /** Splitter: drop a trailing fragment shorter than this. */
+    private static final int MIN_CHUNK_LENGTH_TO_EMBED = 5;
+
+    /** Splitter safety cap on chunks per document. */
+    private static final int MAX_CHUNKS_PER_DOC = 10_000;
+
+    /** Chunk-text fingerprint: lets the writer refresh an edited chunk on its stable point id. */
     public static final String CONTENT_HASH_KEY = "content_hash";
 
     private final TokenTextSplitter splitter;
     private final IngestMetrics metrics;
 
     /**
-     * Chunk size is embedding-model-bound, not a universal constant: {@code 800} suits OpenAI
-     * (8191-token window), but all-minilm-L6 caps at ~256 tokens and rejects larger inputs (Ollama
-     * returns HTTP 400 → the whole doc is skipped). The {@code local}/Ollama profile overrides this
-     * to ~220. Same calibration class as {@code app.rag.similarity-threshold} (CLAUDE.md §12).
-     *
-     * <p>Fail-fast guard (mirrors {@code EmbedDimGuard}): a chunk size outside {@code [1,
-     * MAX_EMBED_WINDOW]} cannot fit any embedding window, so boot fails loudly rather than silently
-     * producing oversized chunks the model rejects.
+     * Chunk size is embedding-model-bound: {@code 800} suits OpenAI (8191-token window), but
+     * all-minilm-L6 caps at ~256 and rejects larger inputs (Ollama returns HTTP 400, skipping the
+     * doc) — the {@code local}/Ollama profile overrides it to ~220. Boot fails fast outside {@code
+     * [1, MAX_EMBED_WINDOW]}.
      */
     public Chunker(@Value("${ingest.chunk-size:800}") int chunkSize, IngestMetrics metrics) {
         if (chunkSize < 1 || chunkSize > MAX_EMBED_WINDOW) {
@@ -60,47 +59,31 @@ public class Chunker {
         this.splitter =
                 TokenTextSplitter.builder()
                         .withChunkSize(chunkSize)
-                        .withMinChunkSizeChars(100)
-                        .withMinChunkLengthToEmbed(5)
-                        .withMaxNumChunks(10000)
+                        .withMinChunkSizeChars(MIN_CHUNK_SIZE_CHARS)
+                        .withMinChunkLengthToEmbed(MIN_CHUNK_LENGTH_TO_EMBED)
+                        .withMaxNumChunks(MAX_CHUNKS_PER_DOC)
                         .withKeepSeparator(true)
                         .build();
     }
 
     /**
-     * Splits a raw corpus document into Spring AI Documents. Each Document gets a deterministic
-     * UUID id (type-3, MD5-based) from "filePath:chunkIndex" — the Qdrant point ID for idempotent
-     * re-runs.
-     *
-     * <p>Source-level metadata (file_path, source, title, quarkus_ref, sensitivity) rides in from
-     * the {@link RawCorpusDocument} and is propagated to every chunk by the splitter; this method
-     * additionally stamps per-chunk chunk_id + chunk_index.
-     *
-     * <p>When the document carries {@link RawCorpusDocument#sections() sections} (the Quarkus
-     * AsciiDoc head), each section is split independently and its chunks get {@code source} =
-     * {@code source#<anchor>} + a {@code section_anchor}, but the {@code chunk_index} is a single
-     * file-global counter across all sections — so {@code file_path} stays the bare .adoc file and
-     * point ids remain deterministic (the eval golden set matches on {@code file_path}).
+     * Splits a document into deterministically-id'd {@link Document} chunks — section-aware when
+     * {@link RawCorpusDocument#sections() sections} are present, else whole-text.
      */
     public List<Document> chunk(RawCorpusDocument doc) {
         var filePath = String.valueOf(doc.metadata().get("file_path"));
-
         if (doc.text().isBlank()) {
             log.debug("Skipping blank doc: {}", filePath);
             return List.of();
         }
-
         var result =
                 doc.sections().isEmpty() ? chunkFlat(doc, filePath) : chunkSectioned(doc, filePath);
-
         metrics.chunksParsed(result.size());
         log.debug("Chunked {}: {} chunks", filePath, result.size());
         return result;
     }
 
-    /**
-     * Whole-text chunking (flat corpora, e.g. Folger speeches): chunk_index is 0..n over the doc.
-     */
+    /** Whole-text chunking (flat corpora): {@code chunk_index} runs 0..n over the doc. */
     private List<Document> chunkFlat(RawCorpusDocument doc, String filePath) {
         var seed = new Document(doc.text(), new HashMap<>(doc.metadata()));
         var raw = splitter.apply(List.of(seed));
@@ -108,7 +91,7 @@ public class Chunker {
         for (int i = 0; i < raw.size(); i++) {
             var text = raw.get(i).getText();
             if (text == null) {
-                continue; // splitter shouldn't emit null text, but keep the writer's input non-null
+                continue;
             }
             result.add(stamp(text, raw.get(i).getMetadata(), filePath, i));
         }
@@ -116,10 +99,9 @@ public class Chunker {
     }
 
     /**
-     * Section-aware chunking: split each section's text on its own (so section boundaries are real
-     * chunk boundaries) while a single file-global counter assigns {@code chunk_index}. Anchored
-     * sections override {@code source} → {@code source#<anchor>} and add {@code section_anchor};
-     * the anchorless preamble keeps the bare file URL.
+     * Splits each section independently (section boundaries become chunk boundaries) under one
+     * file-global {@code chunk_index}. Anchored sections override {@code source} → {@code
+     * source#<anchor>}; the preamble keeps the bare file URL.
      */
     private List<Document> chunkSectioned(RawCorpusDocument doc, String filePath) {
         var baseSource = String.valueOf(doc.metadata().getOrDefault("source", ""));
@@ -146,18 +128,17 @@ public class Chunker {
         return result;
     }
 
-    /** Stamps the deterministic id + chunk_index + content fingerprint onto one split chunk. */
+    /** Stamps the deterministic id, {@code chunk_index}, and content fingerprint onto a chunk. */
     private Document stamp(String text, Map<String, Object> rawMeta, String filePath, int index) {
         var chunkId = deterministicUuid(filePath + ":" + index);
         var meta = new HashMap<>(rawMeta);
         meta.put("chunk_id", chunkId);
         meta.put("chunk_index", index);
-        // Content fingerprint (MD5 via the same helper): unchanged text → same hash → skip;
-        // edited text → new hash → re-embed + upsert onto the stable point id (#8).
         meta.put(CONTENT_HASH_KEY, deterministicUuid(text));
         return new Document(chunkId, text, meta);
     }
 
+    /** Type-3 (MD5) UUID — deterministic so re-ingest UPSERTS onto the same Qdrant point. */
     static String deterministicUuid(String input) {
         return UUID.nameUUIDFromBytes(input.getBytes(StandardCharsets.UTF_8)).toString();
     }

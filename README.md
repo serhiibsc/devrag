@@ -1,8 +1,14 @@
 # DevRAG
 
-A Java 25 / Spring Boot 4 **RAG service** over two corpora — the [Quarkus](https://quarkus.io/) docs and the Folger Shakespeare plays — with a broad-vs-specific **query router**, **multi-hop retrieval**, **hybrid dense + BM25 retrieval** (Qdrant named vectors, server-side RRF fusion), a query-time **corpus router + metadata filter**, and source-aware synthesis returning **server-hydrated citations**. Served as a streaming REST chat UI *and* an **MCP server** (stdio + Streamable HTTP) for Claude Desktop / Cursor / Claude.ai. Deployed to GCP Cloud Run on an all-free-tier managed stack.
+A Java 25 / Spring Boot 4 **RAG service** over two public corpora — the [Quarkus](https://quarkus.io/) docs and the Folger Shakespeare plays.
 
-> _Loom walkthrough: **TBD**_
+The retrieval path is agentic: a broad-vs-specific **query router**, **multi-hop** decomposition, **hybrid dense + BM25** retrieval (Qdrant named vectors, server-side RRF fusion), and a query-time **corpus router + metadata filter** — feeding source-aware synthesis that returns **server-hydrated citations**. Served as a streaming REST chat UI *and* an **MCP server** (stdio + Streamable HTTP) for Claude Desktop / Cursor / Claude.ai, on GCP Cloud Run over an all-free-tier managed stack.
+
+> 🎥 **[Watch the demo walkthrough](https://vimeo.com/1210549285)** — ~6 min, Vimeo
+>
+> *Recorded before the cross-vendor DeepSeek arms were measured (2026-07-22), so the walkthrough's
+> eval table shows the Anthropic + OpenAI arms only. The [current numbers](docs/experiments/shakespeare-2026-07-22.md)
+> are in §2 below — the conclusion is unchanged, and DeepSeek strengthens it.*
 
 ![DevRAG chat UI](docs/ui.png)
 
@@ -23,18 +29,37 @@ Re-tuning the similarity threshold *and* chunk size **per model** (both were sil
 The sharp part isn't "local wins" — it's that a shared constant is a hidden coupling to one model, and the failure mode is silent (empty result sets, no exception). → [eval writeup](docs/experiments/results-2026-06-10.md)
 
 ### 2 · Any model + RAG cites verifiable lines; no model can from memory
-Multi-arm citation eval over Shakespeare — each cited line scored **deterministically** against the committed Folger text (`FtlnIndex`, no LLM judge). The table is produced by a committed **evaluation harness** — a one-command test rig that replays a hand-labeled golden set through every model-and-RAG arm and scores each cited line against the source text — so it's a reproducible measurement anyone can re-run, not a curated screenshot. The memory column goes up to the newest frontier models:
+Multi-arm citation eval over Shakespeare: each cited line is scored **deterministically** against the committed Folger text (`FtlnIndex`, no LLM judge). The **Folger Through Line Number** is what makes it checkable — every line carries one permanent id, so a citation either lands on the real text at that number or it doesn't. A committed **evaluation harness** replays a hand-labeled golden set through every model-and-RAG arm and scores each cited line against the source, so it's reproducible, not a screenshot. The memory column spans **three vendors** and a **120× price range**, up to each side's most capable model:
 
-| Arm | citation-acc | cited-golden | quote-real | $/query |
+| Arm | citation-acc | cited-golden | verbatim | $/query |
 |---|---|---|---|---|
-| Sonnet 5, no RAG | 3% | 3% | 55% | $0.0032 |
-| Opus 4.8, no RAG | **5%** | 5% | 82% | $0.0032 |
-| **Haiku + RAG** | **74%** | 74% | 76% | $0.0017 |
-| Opus 4.8 + RAG | **97%** | 76% | 100% | $0.0103 |
+| Sonnet 5, no RAG | 2% | 2% | 82% | $0.0038 |
+| Opus 4.8, no RAG | 4% | 4% | 84% | $0.0032 |
+| Fable 5, no RAG | 4% | 4% | 86% | $0.0201 |
+| GPT‑5.6, no RAG | 4% | 4% | 87% | $0.0405 |
+| DeepSeek v4-flash, no RAG | 4% | 4% | 82% | $0.0003 |
+| **Haiku + RAG** | **78%** | **78%** | 78% | $0.0027 |
+| Opus 4.8 + RAG | **98%** | 84% | 98% | $0.0170 |
+| **Fable 5 + RAG** | **98%** | 82% | 98% | $0.0376 |
+| **DeepSeek v4-flash + RAG** | **94%** | 82% | 94% | **$0.0005** |
+| DeepSeek v4-pro + RAG | 88% | 84% | 88% | $0.0016 |
 
-From memory, even the newest models know the *words* (Opus: 82% verbatim) and still fabricate the *reference* (≤5% citation accuracy) — grounding is not a model-size problem. Any model + retrieval flips it: Haiku hits 74% at $0.0017/query. The unlock is the **metadata filter** — semantic-only recall over Early-Modern verse is ~13%, filtering to the speaker lifts it to ~79%. And the sharp part: **Opus+RAG grounds 97% of its citations, yet its *correctness* (cited-golden 76%) sits at the retrieval-recall ceiling (79%)** — correctness is recall-bound, so you need better *retrieval*, not a bigger model. → [report](docs/experiments/shakespeare-2026-07-07.md)
+> 50-question set; rates are over answered questions. Memory arms answered 47–50/50 and RAG arms 49–50/50 (the GPT‑5.6 arm 47/50 — three calls lost to an OpenAI credit cap). All three vendors' most capable models (Fable 5, GPT‑5.6, DeepSeek v4-pro) teach the same lesson as the cheapest.
 
-That recall bound is now broken at the root: **hybrid retrieval** (ADR-017 D3) adds a BM25-style sparse vector next to the dense one — stateless `{tokenHash → termFreq}` from a pinned shared encoder, IDF applied *server-side* by Qdrant — and fuses both arms with **server-side RRF** in a single query. Measured: retrieval recall **79% → 89%**, and cited-golden **74% → 84%** (Haiku) / **76% → 87%** (Opus) — correctness moved while grounding stayed put, confirming it was recall-bound all along. The subtle part: hybrid *lost* to dense at k=8 (RRF's equal weighting lets the sparse arm dilute a strong dense head) and only wins from k=12 — so the flip ships with a hybrid retrieval-depth floor, not just a new index. And because RRF scores aren't cosine, the exact-quote queries the 0.5 floor silently emptied (`search_docs` returning `[]`) now come back. → [hybrid report](docs/experiments/hybrid-comparison-2026-07-08.md)
+**How to read the columns** — each is a deterministic word-level match against the committed Folger text (`FtlnIndex`, no LLM judge; punctuation/case ignored):
+
+- **citation-acc** (citation accuracy) — the speech at the **cited** `(play, FTLN)` actually contains the quoted line. This is *grounding*: did it cite a real line that says what it claims? Can exceed cited-golden — a model may cite a different-but-real speech it genuinely quoted.
+- **cited-golden** — it cited the **exact expected** line (the golden FTLN). This is *correctness*, and it's bounded by retrieval recall — you can't cite a line you never retrieved.
+- **verbatim** — the quoted line is word-for-word real: it appears **somewhere** in the play, cited correctly or not. This is *anti-hallucination* — does the model even know the words? A model answering from memory scores high here yet low on citation-acc (it knows the line, invents the reference). (A deterministic text match against the Folger corpus — no model decides this.)
+- **$/query** — mean answer cost per question (each model's tokens at its vendor's list price).
+
+From memory, even frontier models know the *words* (82–87% verbatim) yet fabricate the *reference* (≤4% citation accuracy) — across **every vendor, size and price point**: Anthropic's Sonnet, Opus and Fable, OpenAI's GPT‑5.6, and DeepSeek's v4-flash all invent the line number they cite, over a 120× spread in cost per query. Grounding is not a model-size, a vendor, or a budget problem.
+
+Retrieval flips it — and **the cheapest model in the table flips it hardest**. DeepSeek v4-flash + RAG grounds **94%** of its citations at **$0.0005/query**: 5.6× cheaper than Haiku, and **78× cheaper than Fable 5 + RAG, which scores the identical cited-golden (82%)**. The expensive arms buy grounding polish (98% vs 94%), not correctness. Every RAG arm then converges on **82–84% cited-golden against an 86% retrieval ceiling**, whatever the vendor or price — the clearest possible statement that correctness is *recall-bound*, so the lever is better **retrieval**, not a bigger or pricier model. The point is reinforced *within* a single family: DeepSeek's pricier v4-pro costs 3.3× v4-flash and grounds **worse** (88% vs 94%). → [report](docs/experiments/shakespeare-2026-07-22.md)
+
+> **DeepSeek is verbose, not slow.** Its per-answer wall-clock is higher (6.6 s vs Haiku's 1.3 s), but it emits **11× more output tokens** for the same three-field JSON answer (653 vs 59). Normalized, it is the *fastest* arm measured — ~10 ms per output token (~98 tok/s) against Haiku's ~23 ms (~44 tok/s) and Fable's ~56 ms. The open question is the verbosity itself: 653 tokens to return `{play, ftln, quote}` is ~11× what the task needs, and closing that gap would make it the latency winner too. (Derived from total non-streaming call time, so it bundles time-to-first-token — indicative, not a latency benchmark.)
+
+That recall bound is broken at the root by **hybrid retrieval** (ADR-017 D3): a BM25-style sparse vector beside the dense one — stateless `{tokenHash → termFreq}` from a pinned shared encoder, IDF applied *server-side* by Qdrant — fused with **server-side RRF** in one query. On the original set it lifted retrieval recall **79% → 89%** and moved cited-golden with it (Haiku **74% → 84%**, Opus **76% → 87%**) while grounding held — confirming correctness was recall-bound all along (the harder 50-question set above sits at an 86% ceiling). The subtlety: hybrid *lost* to dense at k=8 (RRF's equal weighting lets the sparse arm dilute a strong dense head) and only wins from k=12 — so the flip ships with a retrieval-depth floor, not just a new index. And because RRF scores aren't cosine, the exact-quote queries the 0.5 floor silently emptied (`search_docs` returning `[]`) come back. → [hybrid report](docs/experiments/hybrid-comparison-2026-07-08.md)
 
 ## Architecture
 

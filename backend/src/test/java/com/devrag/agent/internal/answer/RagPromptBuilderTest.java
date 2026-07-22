@@ -117,10 +117,57 @@ class RagPromptBuilderTest {
                                 client,
                                 "sys");
 
-        // Inferred filter is applied to retrieval AND surfaced as a chip label.
-        assertThat(built.inferredFilter()).isEqualTo("HAMLET");
+        // Inferred filter is applied to retrieval AND surfaced as a title-cased, qualified chip.
+        assertThat(built.inferredFilter()).isEqualTo("Hamlet (character)");
         verify(advisorSpec)
                 .param(CorpusKeys.CTX_FILTER, new FilterSpec(List.of("HAMLET"), null, null, null));
+    }
+
+    @Test
+    void pinnedDrama_infersPlayFilter_setsCtxFilter_andSurfacesPlayLabel() {
+        when(contextualizer.contextualize(anyString(), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        // A speaker-less question names only the play → the extractor infers a play-only filter.
+        var playFilter = new FilterSpec(List.of(), null, null, null, "Macbeth");
+        when(filterExtractor.extract("famous line about sleep in Macbeth")).thenReturn(playFilter);
+        stubPromptChain();
+
+        var built =
+                builder()
+                        .build(
+                                new QueryRequest("famous line about sleep in Macbeth", null)
+                                        .withCorpus("drama"),
+                                client,
+                                "sys");
+
+        // The play-only filter narrows retrieval AND surfaces as a qualified chip (play segment
+        // first, no "Act"/"Scene"/speaker parts).
+        assertThat(built.inferredFilter()).isEqualTo("Macbeth (play)");
+        verify(advisorSpec).param(CorpusKeys.CTX_FILTER, playFilter);
+    }
+
+    @Test
+    void inferredPlayAndCharacter_rendersQualifiedTitleCasedChip() {
+        when(contextualizer.contextualize(anyString(), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        // A named speaker in a named play → both axes; the label title-cases the uppercase speaker
+        // key and qualifies each part so "Merchant" (play) can't be confused with a character.
+        when(filterExtractor.extract("What does Shylock say about being a Jew?"))
+                .thenReturn(
+                        new FilterSpec(
+                                List.of("SHYLOCK"), null, null, null, "The Merchant of Venice"));
+        stubPromptChain();
+
+        var built =
+                builder()
+                        .build(
+                                new QueryRequest("What does Shylock say about being a Jew?", null)
+                                        .withCorpus("drama"),
+                                client,
+                                "sys");
+
+        assertThat(built.inferredFilter())
+                .isEqualTo("The Merchant of Venice (play), Shylock (character)");
     }
 
     @Test
